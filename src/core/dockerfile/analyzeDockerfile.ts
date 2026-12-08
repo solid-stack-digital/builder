@@ -38,7 +38,7 @@ export function findStage(file: ParsedDockerfile, name: string): DockerStage | u
   return file.stages.find((stage) => stage.name === lower);
 }
 
-function unquoteArgDefault(rawValue: string, escape: "\\" | "`"): string {
+export function unquoteArgDefault(rawValue: string, escape: "\\" | "`"): string {
   if (rawValue.length >= 2) {
     const first = rawValue[0];
     const last = rawValue[rawValue.length - 1];
@@ -63,14 +63,33 @@ function unquoteArgDefault(rawValue: string, escape: "\\" | "`"): string {
   return rawValue;
 }
 
-export function collectGlobalArgDefaults(file: ParsedDockerfile): ReadonlyMap<string, string> {
+export function resolveGlobalArgs(
+  file: ParsedDockerfile,
+  args: Readonly<Record<string, string>>,
+): ReadonlyMap<string, string> {
   const map = new Map<string, string>();
   for (const inst of file.globalArgs) {
     for (const entry of parseArgEntries(inst, file.escape)) {
-      if (entry.hasDefault) {
-        const eq = entry.raw.indexOf("=");
-        const rawVal = eq >= 0 ? entry.raw.slice(eq + 1) : "";
-        map.set(entry.name, unquoteArgDefault(rawVal, file.escape));
+      const supplied = Object.hasOwn(args, entry.name) ? args[entry.name] : undefined;
+      if (supplied !== undefined) {
+        map.set(entry.name, supplied);
+        continue;
+      }
+      if (!entry.hasDefault) {
+        continue;
+      }
+      const eq = entry.raw.indexOf("=");
+      const rawVal = eq >= 0 ? entry.raw.slice(eq + 1) : "";
+      const isSingleQuoted = rawVal.length >= 2 && rawVal.startsWith("'") && rawVal.endsWith("'");
+      const unquoted = unquoteArgDefault(rawVal, file.escape);
+      if (isSingleQuoted) {
+        map.set(entry.name, unquoted);
+        continue;
+      }
+      try {
+        map.set(entry.name, expandFromBase(unquoted, args, map));
+      } catch {
+        map.delete(entry.name);
       }
     }
   }
@@ -146,13 +165,24 @@ export function expandFromBase(
   return out;
 }
 
+function stripSurroundingQuotes(value: string): string {
+  if (value.length >= 2) {
+    const first = value[0];
+    const last = value[value.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return value.slice(1, -1);
+    }
+  }
+  return value;
+}
+
 function extractInstructionStageRefs(instruction: DockerInstruction): readonly string[] {
   const refs: string[] = [];
   if (instruction.keyword === "COPY" || instruction.keyword === "ADD") {
     const tokens = instruction.value.split(/\s+/);
     for (const token of tokens) {
       if (token.startsWith("--from=")) {
-        refs.push(token.slice("--from=".length));
+        refs.push(stripSurroundingQuotes(token.slice("--from=".length)));
       }
     }
   } else if (instruction.keyword === "RUN") {
@@ -162,7 +192,7 @@ function extractInstructionStageRefs(instruction: DockerInstruction): readonly s
         const opts = token.slice("--mount=".length).split(",");
         for (const opt of opts) {
           if (opt.startsWith("from=")) {
-            refs.push(opt.slice("from=".length));
+            refs.push(stripSurroundingQuotes(opt.slice("from=".length)));
           }
         }
       }
@@ -204,7 +234,7 @@ export function targetClosure(
     throw new Error(`Dockerfile target "${target}" not found`);
   }
 
-  const globalDefaults = collectGlobalArgDefaults(file);
+  const globalDefaults = resolveGlobalArgs(file, args);
   const visited = new Set<number>();
   const queue: DockerStage[] = [rootStage];
 

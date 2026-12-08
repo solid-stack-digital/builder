@@ -96,6 +96,10 @@ export function buildV3Catalog():V3Case[]{
     ["DKF06","Unrelated stage and missing target","Closure excludes unrelated stages and rejects missing target"],
     ["DKF07","FROM referencing build arg or global ARG default","Closure expands FROM variables"],
     ["DKF08","Variable --from and instruction before first FROM","Parser and closure reject invalid forms"],
+    ["DKF09","<< inside arithmetic, here-string or quotes vs heredoc words","Parser treats << as a heredoc only at the start of a word"],
+    ["DKF10","Quoted --from and mount from= stage references","Closure follows quoted stage references"],
+    ["DKF11","Chained global ARGs in FROM","Closure expands chained global ARGs"],
+    ["DKF12","Transitive global ARGs used in FROM vs unreferenced globals","Transitive global ARGs are accepted and unreferenced globals fail"],
   ])descriptions.set(id!,{setup:setup!,action:"Parse Dockerfile and compute target closure",expected:expected!});
   for(const [id,setup,expected] of [
     ["MOD01","Every workflow stage (dev, dev --full, test, prod, e2e)","EXEC_MODE and INFRA_MODE are passed as build args"],
@@ -126,6 +130,9 @@ export function buildV3Catalog():V3Case[]{
     ["EXP11","Dockerfile.dockerignore present, removed, or hand-written at target","Copied with header, stale removed, hand-written fails"],
     ["EXP12","CLI flags, missing --out, invalid stage/--full/--silent/--logfile","Invalid flags exit 2; success prints context and dockerfile lines"],
     ["EXP13","Real Docker build equivalence between Compose and exported Dockerfile","Built image output and Config match Compose build"],
+    ["EXP14","Source ending with a line continuation","Export fails with line continuation error"],
+    ["EXP15","--out pointing to source Dockerfile (or symlink) with export header","Export refuses to overwrite source Dockerfile"],
+    ["EXP16","Real Docker build of exported Dockerfile with << shift, chained global ARGs, quoted COPY --from","Docker build succeeds"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify Dockerfile export",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
@@ -134,7 +141,7 @@ export function buildV3Catalog():V3Case[]{
     if(cols.length>=4&&cols[1]?.includes("§")){const section=cols[1]!;for(const id of expandIds(cols[2]??"")){const current=sections.get(id)??new Set<string>();current.add(section);sections.set(id,current);}}
     if(cols.length>=6&&/^\d+$/.test(cols[1]??"")){for(const [index,cases] of [[1,2],[3,4]] as const){const number=Number(cols[index]);if(!Number.isInteger(number)||number<1||number>61)continue;for(const id of expandIds(cols[cases]??"")){const current=invariants.get(id)??new Set<number>();current.add(number);invariants.set(id,current);}}}
   }
-  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13","EXP13"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
+  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13","EXP13","EXP16"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
   const tests=sourceIndex();
   return [...descriptions].sort(([a],[b])=>a.localeCompare(b)).map(([id,value])=>({id,title:value.setup,specSections:[...sections.get(id)??["verification"]],invariantIds:[...invariants.get(id)??[]].sort((a,b)=>a-b),layer:isDockerCase(id)?"D":/^(RUN|MSH|OPS|CLI)/.test(id)?"W":/^(CFG|MER|GRF|REF|ENV|PUB)/.test(id)?"U":"I",fixture:isDockerCase(id)?"tests/v3/docker":"tests/v3/support/fixtures.ts",setup:value.setup,action:value.action,expected:value.expected,testFile:tests.get(id)??""}));
 }

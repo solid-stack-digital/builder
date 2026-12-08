@@ -1,11 +1,11 @@
 import { ScriptError } from "../../errors/ScriptError.js";
 import type { MainBuild } from "../composition/types.js";
 import {
-  collectGlobalArgDefaults,
   expandFromBase,
   findStage,
   isPlatformArg,
   isPredefinedArg,
+  resolveGlobalArgs,
   targetClosure,
 } from "./analyzeDockerfile.js";
 import { parseArgEntries, parseDockerfile, type DockerInstruction, type ParsedDockerfile } from "./parseDockerfile.js";
@@ -68,6 +68,9 @@ export function renderExport(source: string, build: MainBuild): string {
   } catch (error) {
     throw new ScriptError(error instanceof Error ? error.message : String(error));
   }
+  if (parsed.danglingContinuation) {
+    throw new ScriptError("Cannot export Dockerfile: the last instruction ends with a line continuation");
+  }
 
   const targetStage = findStage(parsed, build.target);
   if (!targetStage) {
@@ -103,7 +106,7 @@ export function renderExport(source: string, build: MainBuild): string {
     }
   }
 
-  const globalDefaults = collectGlobalArgDefaults(parsed);
+  const globalDefaults = resolveGlobalArgs(parsed, build.args);
   const valuedByStage = new Map<number, Set<string>>();
 
   for (const stage of closure) {

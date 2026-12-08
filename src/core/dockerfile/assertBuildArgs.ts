@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { ConfigError } from "../../errors/ConfigError.js";
 import type { Environment, ExecutionMode } from "../../types/index.js";
 import { EXEC_MODE_KEY, INFRA_MODE_KEY } from "../config/builderEnvironment.js";
-import { isPredefinedArg, targetClosure } from "./../dockerfile/analyzeDockerfile.js";
+import { isPredefinedArg, targetClosure, unquoteArgDefault } from "./../dockerfile/analyzeDockerfile.js";
 import { parseArgEntries, parseDockerfile, parseEnvNames, type ParsedDockerfile } from "./../dockerfile/parseDockerfile.js";
 
 function extractVarRefs(text: string): readonly string[] {
@@ -74,18 +74,30 @@ export function assertBuildArgs(input: {
   const closure = closureOrFail();
 
   const globalArgNames = new Set<string>();
+  const globalArgDeps = new Map<string, readonly string[]>();
   for (const inst of parsed.globalArgs) {
     for (const entry of parseArgEntries(inst, parsed.escape)) {
       globalArgNames.add(entry.name);
+      if (entry.hasDefault) {
+        const eq = entry.raw.indexOf("=");
+        const rawVal = eq >= 0 ? entry.raw.slice(eq + 1) : "";
+        const isSingleQuoted = rawVal.length >= 2 && rawVal.startsWith("'") && rawVal.endsWith("'");
+        if (!isSingleQuoted) {
+          const unquoted = unquoteArgDefault(rawVal, parsed.escape);
+          globalArgDeps.set(entry.name, extractVarRefs(unquoted));
+        }
+      }
     }
   }
 
   const closureArgNames = new Set<string>();
   const globalFromVarNames = new Set<string>();
+  const globalQueue: string[] = [];
   for (const stage of closure) {
     for (const ref of extractVarRefs(stage.from.value)) {
-      if (globalArgNames.has(ref)) {
+      if (globalArgNames.has(ref) && !globalFromVarNames.has(ref)) {
         globalFromVarNames.add(ref);
+        globalQueue.push(ref);
       }
     }
     for (const inst of stage.instructions) {
@@ -99,6 +111,17 @@ export function assertBuildArgs(input: {
             fail(`Dockerfile must not set ${envName} with ENV`);
           }
         }
+      }
+    }
+  }
+
+  while (globalQueue.length > 0) {
+    const name = globalQueue.shift();
+    if (name === undefined) continue;
+    for (const dep of globalArgDeps.get(name) ?? []) {
+      if (globalArgNames.has(dep) && !globalFromVarNames.has(dep)) {
+        globalFromVarNames.add(dep);
+        globalQueue.push(dep);
       }
     }
   }
