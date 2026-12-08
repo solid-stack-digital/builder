@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.0.0 (source tree; publication not implied)
+
+### Breaking
+
+- `EXEC_MODE` and `INFRA_MODE` are now build-time arguments only; Builder no longer injects them into container `environment` (`PORT` remains runtime).
+- Setting `EXEC_MODE` or `INFRA_MODE` in `buildArgs`, override `build.args`, mesh `extends`, `env`, override `environment`, or `.env.*` is rejected.
+- Every Dockerfile target closure must declare `ARG EXEC_MODE` and `ARG INFRA_MODE` inside closure stages (global `ARG` alone does not count), and every other supplied build arg must be declared in the closure or used in a closure `FROM` line (predefined proxy/`BUILDKIT_*` args exempt).
+- `ENV` setting `EXEC_MODE`/`INFRA_MODE` in the closure and `ONBUILD ARG`/`ONBUILD ENV` anywhere are rejected.
+- `${VAR}` in override `build.args` is interpolated via `docker compose config`; unset variables without defaults fail.
+
+### Added
+
+- `builder service export dockerfile <stage> --out <path> [--full] [-C dir]` and `builder mesh export dockerfile <source> <stage> --out <path> [-C dir]` to export a deterministic, deployable Dockerfile with resolved `ARG` defaults.
+- Real Dockerfile parser with heredoc, continuation, BOM, CRLF, and `# escape` directive support.
+
 ## 3.3.0 (source tree; publication not implied)
 
 ### Added
