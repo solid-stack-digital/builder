@@ -20,6 +20,9 @@ export const registerServiceCommand = (cmd: Command): void => {
       checkComposeAvailability();
       return;
     }
+    if (actionCommand.name() === "dockerfile" && actionCommand.parent?.name() === "export") {
+      return;
+    }
     // Validate dependencies (e.g. docker installed, daemon running)
     checkDependencies();
 

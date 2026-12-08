@@ -1,0 +1,377 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { runCli } from "../../src/cli.js";
+import { nodeId } from "../../src/core/config/types.js";
+import { EXPORT_HEADER, renderExport } from "../../src/core/dockerfile/renderExport.js";
+import { exportDockerfile } from "../../src/core/dockerfile/exportDockerfile.js";
+import { basicBuild, fixtureDir, writeBasic } from "./support/fixtures.js";
+
+const put = (root: string, content: string) => fs.writeFileSync(path.join(root, "Dockerfile"), content);
+
+const SRC =
+  '# syntax=docker/dockerfile:1\nFROM alpine AS dev\nARG EXEC_MODE\nARG INFRA_MODE APP="x"\nCMD ["x"]\nHEALTHCHECK CMD true\nFROM dev AS test\nFROM dev AS prod\n';
+
+describe("Dockerfile export", () => {
+  it("[EXP01] fills defaults, adds the header after directives, keeps everything else", () => {
+    const b = basicBuild();
+    b.services.main.buildArgs = { APP: "beta" };
+    const root = writeBasic(b);
+    put(root, SRC);
+    const out = path.join(root, "out/Dockerfile");
+    exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out });
+    expect(fs.readFileSync(out, "utf8")).toBe(
+      SRC.replace("# syntax=docker/dockerfile:1\n", `# syntax=docker/dockerfile:1\n${EXPORT_HEADER}\n`)
+        .replace("ARG EXEC_MODE\n", 'ARG EXEC_MODE="prod"\n')
+        .replace('ARG INFRA_MODE APP="x"', 'ARG INFRA_MODE="integrated" APP="beta"'),
+    );
+  });
+
+  it("[EXP02] appends FROM <target> for non-last target and handles --full, test, e2e", () => {
+    const root = writeBasic();
+    put(root, SRC);
+    const outDev = path.join(root, "out/dev.Dockerfile");
+    exportDockerfile({ composition: "service", stage: "dev", full: false }, { projectDir: root, out: outDev });
+    const devText = fs.readFileSync(outDev, "utf8");
+    expect(devText).toContain('ARG EXEC_MODE="dev"');
+    expect(devText).toContain('ARG INFRA_MODE="isolated"');
+    expect(devText.endsWith("FROM dev\n")).toBe(true);
+
+    const outFull = path.join(root, "out/full.Dockerfile");
+    exportDockerfile({ composition: "service", stage: "dev", full: true }, { projectDir: root, out: outFull });
+    expect(fs.readFileSync(outFull, "utf8")).toContain('ARG INFRA_MODE="integrated"');
+
+    const outTest = path.join(root, "out/test.Dockerfile");
+    exportDockerfile({ composition: "service", stage: "test", full: false }, { projectDir: root, out: outTest });
+    const testText = fs.readFileSync(outTest, "utf8");
+    expect(testText).toContain('ARG EXEC_MODE="test"');
+    expect(testText).toContain('ARG INFRA_MODE="isolated"');
+    expect(testText.endsWith("FROM test\n")).toBe(true);
+
+    const outE2e = path.join(root, "out/e2e.Dockerfile");
+    exportDockerfile({ composition: "service", stage: "e2e", full: false }, { projectDir: root, out: outE2e });
+    const e2eText = fs.readFileSync(outE2e, "utf8");
+    expect(e2eText).toContain('ARG EXEC_MODE="prod"');
+    expect(e2eText).toContain('ARG INFRA_MODE="integrated"');
+    expect(e2eText.endsWith("FROM prod\n")).toBe(false);
+  });
+
+  it("[EXP03] updates every redeclaration including global and later stages", () => {
+    const b = basicBuild();
+    b.services.main.buildArgs = { APP: "v2" };
+    const root = writeBasic(b);
+    put(
+      root,
+      'ARG APP=v1\nFROM alpine AS dev\nARG EXEC_MODE\nARG INFRA_MODE\nARG APP\nCMD ["x"]\nHEALTHCHECK CMD true\nFROM dev AS test\nFROM dev AS prod\nARG APP="old"\n',
+    );
+    const out = path.join(root, "out/Dockerfile");
+    exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out });
+    const text = fs.readFileSync(out, "utf8");
+    expect(text.match(/ARG APP="v2"/g)).toHaveLength(3);
+  });
+
+  it("[EXP04] escapes quotes, dollars, backslashes, handles empty, rejects newline", () => {
+    const root = writeBasic();
+    const df = 'FROM alpine AS prod\nARG EXEC_MODE INFRA_MODE A B C D\n';
+    const out = renderExport(df, {
+      contextDir: root,
+      dockerfile: path.join(root, "Dockerfile"),
+      target: "prod",
+      args: { EXEC_MODE: "prod", INFRA_MODE: "integrated", A: 'a"b', B: "c$d", C: "e\\f", D: "" },
+      referenceArgKeys: [],
+      buildKeys: ["context", "dockerfile", "target", "args"],
+    });
+    expect(out).toContain('A="a\\"b" B="c\\$d" C="e\\\\f" D=""');
+
+    expect(() =>
+      renderExport(df, {
+        contextDir: root,
+        dockerfile: path.join(root, "Dockerfile"),
+        target: "prod",
+        args: { EXEC_MODE: "prod", INFRA_MODE: "integrated", A: "line1\nline2" },
+        referenceArgKeys: [],
+        buildKeys: ["context", "dockerfile", "target", "args"],
+      }),
+    ).toThrow(/newline/);
+  });
+
+  it("[EXP05] rejects unvalued closure ARG, allows global/inherited/platform/predefined/outside-closure", () => {
+    const root = writeBasic();
+    const out = path.join(root, "out/Dockerfile");
+    put(
+      root,
+      'FROM alpine AS dev\nARG EXEC_MODE\nARG INFRA_MODE\nARG REQUIRED\nCMD ["x"]\nHEALTHCHECK CMD true\nFROM dev AS test\nFROM dev AS prod\n',
+    );
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out }),
+    ).toThrow(/REQUIRED/);
+    expect(fs.existsSync(out)).toBe(false);
+
+    put(
+      root,
+      'ARG FROM_GLOBAL=1\nFROM alpine AS unused\nARG UNUSED_REQ\nFROM alpine AS dev\nARG EXEC_MODE\nARG INFRA_MODE\nARG INHERITED=yes\nARG FROM_GLOBAL\nARG TARGETPLATFORM\nARG HTTP_PROXY\nCMD ["x"]\nHEALTHCHECK CMD true\nFROM dev AS test\nFROM dev AS prod\nARG INHERITED\n',
+    );
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out }),
+    ).not.toThrow();
+  });
+
+  it("[EXP06] rejects endpoint-referencing arg, supplied HTTP_PROXY without ARG, and unsupported buildKeys", () => {
+    const b = basicBuild();
+    b.services.main.buildArgs = { URL: "${main.endpoints.http.network_url}" };
+    const root = writeBasic(b);
+    put(
+      root,
+      'FROM alpine AS dev\nARG EXEC_MODE\nARG INFRA_MODE\nARG URL\nCMD ["x"]\nHEALTHCHECK CMD true\nFROM dev AS test\nFROM dev AS prod\n',
+    );
+    const out = path.join(root, "out/Dockerfile");
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out }),
+    ).toThrow(/endpoint reference/);
+    expect(fs.existsSync(out)).toBe(false);
+
+    const b2 = basicBuild();
+    b2.services.main.buildArgs = { HTTP_PROXY: "http://proxy" };
+    const root2 = writeBasic(b2);
+    put(root2, SRC);
+    const out2 = path.join(root2, "out/Dockerfile");
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root2, out: out2 }),
+    ).toThrow(/HTTP_PROXY/);
+    expect(fs.existsSync(out2)).toBe(false);
+
+    expect(() =>
+      renderExport('FROM alpine AS prod\nARG EXEC_MODE INFRA_MODE\n', {
+        contextDir: root,
+        dockerfile: path.join(root, "Dockerfile"),
+        target: "prod",
+        args: { EXEC_MODE: "prod", INFRA_MODE: "integrated" },
+        referenceArgKeys: [],
+        buildKeys: ["context", "secrets"],
+      }),
+    ).toThrow(/secrets/);
+  });
+
+  it("[EXP07] preserves CRLF, BOM, heredoc bodies and uses backtick escape directive", () => {
+    const root = writeBasic();
+    const crlfSrc =
+      '\uFEFF# escape=`\r\nFROM alpine AS dev\r\nARG `\r\n  EXEC_MODE `\r\n  INFRA_MODE `\r\n  APP\r\nRUN <<EOF\r\nARG EXEC_MODE\r\nEOF\r\nCMD ["x"]\r\nHEALTHCHECK CMD true\r\nFROM dev AS test\r\nFROM dev AS prod\r\n';
+    const rendered = renderExport(crlfSrc, {
+      contextDir: root,
+      dockerfile: path.join(root, "Dockerfile"),
+      target: "prod",
+      args: { EXEC_MODE: "prod", INFRA_MODE: "integrated", APP: 'x`y"z$w' },
+      referenceArgKeys: [],
+      buildKeys: ["context", "dockerfile", "target", "args"],
+    });
+    expect(rendered.startsWith("\uFEFF# escape=`\r\n" + EXPORT_HEADER + "\r\n")).toBe(true);
+    expect(rendered).toContain('ARG EXEC_MODE="prod" INFRA_MODE="integrated" APP="x``y`"z`$w"\r\n');
+    expect(rendered).toContain("RUN <<EOF\r\nARG EXEC_MODE\r\nEOF\r\n");
+  });
+
+  it("[EXP08] output is deterministic and contains no absolute path", () => {
+    const root = writeBasic();
+    put(root, SRC);
+    const out1 = path.join(root, "out/1.Dockerfile");
+    const out2 = path.join(root, "out/2.Dockerfile");
+    exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: out1 });
+    exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: out2 });
+    const text1 = fs.readFileSync(out1, "utf8");
+    const text2 = fs.readFileSync(out2, "utf8");
+    expect(text1).toBe(text2);
+    expect(text1).not.toContain(root);
+  });
+
+  it("[EXP09] exports mesh sources independently and rejects unknown source", () => {
+    const root = fixtureDir("exp09-mesh");
+    const srcDir = path.join(root, "shared");
+    const b = basicBuild();
+    fs.mkdirSync(path.join(srcDir, "e2e"), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, "build.json"), JSON.stringify(b));
+    fs.writeFileSync(path.join(srcDir, "Dockerfile"), SRC);
+    fs.writeFileSync(
+      path.join(srcDir, "e2e/compose.yml"),
+      'services:\n  runner:\n    image: node:22-alpine\n    command: ["node", "-e", "process.exit(0)"]\n',
+    );
+    fs.writeFileSync(path.join(root, "tester.yml"), "services:\n  runner:\n    image: node:22-alpine\n");
+    fs.writeFileSync(
+      path.join(root, "mesh.json"),
+      JSON.stringify({
+        name: "exp09",
+        services: {
+          tester: { compose: "tester.yml", service: "runner" },
+          alpha: { source: "shared", extends: { main: { buildArgs: { APP: "one" } } } },
+          beta: { source: "shared", extends: { main: { buildArgs: { APP: "two" } } } },
+        },
+      }),
+    );
+
+    const outA = path.join(root, "out/alpha.Dockerfile");
+    const outB = path.join(root, "out/beta.Dockerfile");
+    exportDockerfile({ composition: "mesh", stage: "prod", source: "alpha" }, { projectDir: root, out: outA });
+    exportDockerfile({ composition: "mesh", stage: "prod", source: "beta" }, { projectDir: root, out: outB });
+    const textA = fs.readFileSync(outA, "utf8");
+    const textB = fs.readFileSync(outB, "utf8");
+    expect(textA).toContain('APP="one"');
+    expect(textB).toContain('APP="two"');
+    expect(textA.replace('APP="one"', 'APP="two"')).toBe(textB);
+
+    const outBad = path.join(root, "out/bad.Dockerfile");
+    expect(() =>
+      exportDockerfile({ composition: "mesh", stage: "prod", source: "gamma" }, { projectDir: root, out: outBad }),
+    ).toThrow(/alpha.*beta/);
+    expect(fs.existsSync(outBad)).toBe(false);
+  });
+
+  it("[EXP10] protects hand-written --out, source Dockerfile, and directories; overwrites prior export", () => {
+    const root = writeBasic();
+    put(root, SRC);
+    const handWritten = path.join(root, "out/hand.Dockerfile");
+    fs.mkdirSync(path.dirname(handWritten), { recursive: true });
+    fs.writeFileSync(handWritten, "FROM alpine\n");
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: handWritten }),
+    ).toThrow(/not generated/);
+    expect(fs.readFileSync(handWritten, "utf8")).toBe("FROM alpine\n");
+
+    expect(() =>
+      exportDockerfile(
+        { composition: "service", stage: "prod", full: false },
+        { projectDir: root, out: path.join(root, "Dockerfile") },
+      ),
+    ).toThrow(/--out is the source Dockerfile/);
+    expect(fs.readFileSync(path.join(root, "Dockerfile"), "utf8")).toBe(SRC);
+
+    const dirOut = path.join(root, "out/dir");
+    fs.mkdirSync(dirOut, { recursive: true });
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: dirOut }),
+    ).toThrow(/directory/);
+
+    const genOut = path.join(root, "out/gen.Dockerfile");
+    exportDockerfile({ composition: "service", stage: "dev", full: false }, { projectDir: root, out: genOut });
+    exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: genOut });
+    expect(fs.readFileSync(genOut, "utf8")).toContain('ARG EXEC_MODE="prod"');
+  });
+
+  it("[EXP11] manages Dockerfile.dockerignore alongside --out", () => {
+    const root = writeBasic();
+    put(root, SRC);
+    fs.writeFileSync(path.join(root, "Dockerfile.dockerignore"), "node_modules\n");
+    const out = path.join(root, "out/Dockerfile");
+    const outIgnore = `${out}.dockerignore`;
+
+    exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out });
+    expect(fs.readFileSync(outIgnore, "utf8")).toBe(`${EXPORT_HEADER}\nnode_modules\n`);
+
+    fs.unlinkSync(path.join(root, "Dockerfile.dockerignore"));
+    exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out });
+    expect(fs.existsSync(outIgnore)).toBe(false);
+
+    fs.writeFileSync(outIgnore, "hand-written\n");
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out }),
+    ).toThrow(/not generated/);
+    expect(fs.readFileSync(outIgnore, "utf8")).toBe("hand-written\n");
+  });
+
+  it("[EXP12] CLI validates flags and logs context and dockerfile lines", async () => {
+    const root = writeBasic();
+    put(root, SRC);
+    const out = path.join(root, "out/Dockerfile");
+
+    await expect(runCli(["node", "builder", "service", "export", "dockerfile", "prod", "-C", root])).rejects.toThrow();
+    await expect(
+      runCli(["node", "builder", "mesh", "export", "dockerfile", "app", "test", "--out", out, "-C", root]),
+    ).rejects.toThrow();
+    await expect(
+      runCli(["node", "builder", "service", "export", "dockerfile", "prod", "--full", "--out", out, "-C", root]),
+    ).rejects.toMatchObject({ exitCode: 2 });
+    await expect(
+      runCli(["node", "builder", "--silent", "service", "export", "dockerfile", "prod", "--out", out, "-C", root]),
+    ).rejects.toMatchObject({ exitCode: 2 });
+    await expect(
+      runCli([
+        "node",
+        "builder",
+        "--logfile",
+        path.join(root, "logs"),
+        "service",
+        "export",
+        "dockerfile",
+        "prod",
+        "--out",
+        out,
+        "-C",
+        root,
+      ]),
+    ).rejects.toMatchObject({ exitCode: 2 });
+    expect(fs.existsSync(out)).toBe(false);
+
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
+      logs.push(String(msg));
+    });
+    try {
+      await runCli(["node", "builder", "service", "export", "dockerfile", "prod", "--out", out, "-C", root]);
+      expect(logs.slice(-2)).toEqual(["context: .", `dockerfile: ${out}`]);
+    } finally {
+      spy.mockRestore();
+    }
+
+    const meshRoot = fixtureDir("exp12-mesh");
+    fs.cpSync(root, path.join(meshRoot, "svc"), { recursive: true });
+    fs.writeFileSync(path.join(meshRoot, "tester.yml"), "services:\n  runner:\n    image: node:22-alpine\n");
+    fs.writeFileSync(
+      path.join(meshRoot, "mesh.json"),
+      JSON.stringify({
+        name: "exp12",
+        services: { tester: { compose: "tester.yml", service: "runner" }, web: { source: "svc" } },
+      }),
+    );
+    const meshOut = path.join(meshRoot, "out/Dockerfile");
+    const meshLogs: string[] = [];
+    const spy2 = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
+      meshLogs.push(String(msg));
+    });
+    try {
+      await runCli(["node", "builder", "mesh", "export", "dockerfile", "web", "prod", "--out", meshOut, "-C", meshRoot]);
+      expect(meshLogs.slice(-2)).toEqual(["context: svc", `dockerfile: ${meshOut}`]);
+    } finally {
+      spy2.mockRestore();
+    }
+  });
+
+  it("[EXP14] rejects Dockerfile whose last instruction ends with a line continuation", () => {
+    const root = writeBasic();
+    expect(() =>
+      renderExport("FROM alpine AS prod\nARG EXEC_MODE INFRA_MODE\nFROM alpine AS other\nRUN true \\\n", {
+        contextDir: root,
+        dockerfile: path.join(root, "Dockerfile"),
+        target: "prod",
+        args: { EXEC_MODE: "prod", INFRA_MODE: "integrated" },
+        referenceArgKeys: [],
+        buildKeys: ["context", "dockerfile", "target", "args"],
+      }),
+    ).toThrow(/line continuation/);
+  });
+
+  it("[EXP15] refuses to overwrite source Dockerfile even when it carries the export header", () => {
+    const root = writeBasic();
+    const headeredSource = `${EXPORT_HEADER}\n${SRC}`;
+    put(root, headeredSource);
+    const sourcePath = path.join(root, "Dockerfile");
+
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: sourcePath }),
+    ).toThrow(/--out is the source Dockerfile/);
+    expect(fs.readFileSync(sourcePath, "utf8")).toBe(headeredSource);
+
+    const symlinkPath = path.join(root, "Dockerfile.link");
+    fs.symlinkSync(sourcePath, symlinkPath);
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: symlinkPath }),
+    ).toThrow(/--out is the source Dockerfile/);
+    expect(fs.readFileSync(sourcePath, "utf8")).toBe(headeredSource);
+  });
+});

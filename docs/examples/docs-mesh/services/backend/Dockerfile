@@ -1,4 +1,6 @@
 FROM node:20-alpine AS dev
+ARG EXEC_MODE
+ARG INFRA_MODE
 WORKDIR /app
 COPY server.mjs ./server.mjs
 CMD ["node", "server.mjs"]

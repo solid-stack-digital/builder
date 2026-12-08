@@ -1,33 +1,29 @@
 # Execution Model Specification
 
-## 1. Runtime Variables
+## 1. Build-Time Mode Arguments (V4.0.0)
+
+In V4.0.0, `EXEC_MODE` and `INFRA_MODE` are passed exclusively as Docker build-time `ARG`s to `main` (not runtime `environment`). `PORT` remains a runtime environment variable when a primary endpoint is declared.
 
 ### `EXEC_MODE`
 
-Defines how application code executes.
+Defines how application code is built to execute:
 
-Allowed application values:
-
-- `dev` — development runtime.
-- `test` — unit/isolated test runtime.
-- `prod` — production-equivalent runtime.
-
-`e2e` is **not** an application execution mode. It is used only by E2E tester processes.
+- `dev` — development build.
+- `test` — unit/isolated test build.
+- `prod` — production-equivalent build (used for both `prod` and `e2e` workflows).
 
 ### `INFRA_MODE`
 
-Defines how application dependencies are provided.
+Defines how application dependencies are wired at build time:
 
-- `isolated` — no external dependency containers; application uses in-process stubs/mocks. Only local helper modules declared through `dev`/`test` `on-inframode-isolated` (V3.2.0) may run beside main.
+- `isolated` — no external dependency containers; application uses in-process stubs/mocks. Only local helper modules declared through `dev`/`test` `on-inframode-isolated` may run beside main.
 - `integrated` — dependencies are consumed through their normal external/network interfaces.
 
-When integrated, the application must not know whether a dependency is production infrastructure, an emulator, a mock service, or another mesh service.
-
-E2E testers do **not** receive `INFRA_MODE`.
+E2E testers and ordinary modules do **not** receive `EXEC_MODE` or `INFRA_MODE`. Both `ARG EXEC_MODE` and `ARG INFRA_MODE` must be declared in a stage of the target closure, and `ENV` cannot set them.
 
 ---
 
-## 2. Standalone Service Execution
+## 2. Standalone Service Execution (Historical V2)
 
 | Command / phase | Docker target | `EXEC_MODE` | `INFRA_MODE` | Env file |
 |---|---|---|---|---|

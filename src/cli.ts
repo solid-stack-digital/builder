@@ -37,6 +37,9 @@ export function assertOutputFlagCombination(quiet: boolean, action: Command): vo
   if (action.name() === "env" && action.parent?.name() === "export") {
     throw new ScriptError(`${OUTPUT_FLAG_CONFLICT} service export env`, { exitCode: 2 });
   }
+  if (action.name() === "dockerfile" && action.parent?.name() === "export") {
+    throw new ScriptError(`${OUTPUT_FLAG_CONFLICT} export dockerfile`, { exitCode: 2 });
+  }
   const opts = action.opts();
   if (opts.dryRun && opts.debug) {
     throw new ScriptError(`${OUTPUT_FLAG_CONFLICT} --dry-run --debug`, { exitCode: 2 });

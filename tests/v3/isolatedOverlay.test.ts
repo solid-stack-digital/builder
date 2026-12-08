@@ -82,7 +82,7 @@ describe("V3.2 isolated infra-mode overlay",()=>{
     expect(has(c,"devstore")).toBe(true);expect(has(c,"backend")).toBe(false);
     expect(c.graph.edges.map(edge=>edge.target)).toEqual([nodeId(undefined,"devstore")]);
     expect(dependsOn(c,"main")[rep(c,"devstore")]).toEqual({condition:"service_healthy"});
-    expect(mainEnv(c)).toMatchObject({INFRA_MODE:"isolated",EXEC_MODE:"dev"});
+    expect((c.compose.services.main!.build as {args:Record<string,string>}).args).toMatchObject({INFRA_MODE:"isolated",EXEC_MODE:"dev"});
   });
   it("[ISO08] a block reference to the block module resolves",()=>{
     const c=compile(writeIsolated(),"dev");expect(mainEnv(c).DEV_STORE_URL).toBe(`http://${rep(c,"devstore")}:3002`);
@@ -90,7 +90,7 @@ describe("V3.2 isolated infra-mode overlay",()=>{
   it("[ISO09] dev --full ignores the block",()=>{
     const c=compile(writeIsolated(),"dev",true);
     expect(has(c,"devstore")).toBe(false);expect(has(c,"backend")).toBe(true);
-    expect(mainEnv(c).DEV_STORE_URL).toBeUndefined();expect(mainEnv(c).INFRA_MODE).toBe("integrated");
+    expect(mainEnv(c).DEV_STORE_URL).toBeUndefined();expect((c.compose.services.main!.build as {args:Record<string,string>}).args.INFRA_MODE).toBe("integrated");
   });
   it("[ISO10] prod and e2e ignore the block",()=>{
     const root=writeIsolated();
@@ -99,7 +99,7 @@ describe("V3.2 isolated infra-mode overlay",()=>{
   it("[ISO11] base main edges stay dropped in isolated runs unless redeclared in the block",()=>{
     const root=writeIsolated();expect(has(compile(root,"dev"),"backend")).toBe(false);
     const b=isolatedBuild();b.dev[KEY].services.main.requisites.backend="dependency";save(root,b);
-    const c=compile(root,"dev");expect(has(c,"backend")).toBe(true);expect(has(c,"devstore")).toBe(true);expect(mainEnv(c).INFRA_MODE).toBe("isolated");
+    const c=compile(root,"dev");expect(has(c,"backend")).toBe(true);expect(has(c,"devstore")).toBe(true);expect((c.compose.services.main!.build as {args:Record<string,string>}).args.INFRA_MODE).toBe("isolated");
   });
   it("[ISO12] a module declared only in the block runs only in isolated dev",()=>{
     const b=isolatedBuild();delete b.services.devstore;b.dev[KEY].services.devstore={compose:"devstore.yml",endpoints:{http:{service:"devstore",port:3002,primary:true,scheme:"http"}}};
@@ -119,7 +119,7 @@ describe("V3.2 isolated infra-mode overlay",()=>{
   });
   it("[ISO14] each stage applies only its own block",()=>{
     const b=isolatedBuild();b.test={[KEY]:b.dev[KEY]};delete b.dev;const root=writeIsolated(b);
-    const unit=compile(root,"test");expect(has(unit,"devstore")).toBe(true);expect(mainEnv(unit)).toMatchObject({INFRA_MODE:"isolated",DEV_STORE_URL:`http://${rep(unit,"devstore")}:3002`});
+    const unit=compile(root,"test");expect(has(unit,"devstore")).toBe(true);expect((unit.compose.services.main!.build as {args:Record<string,string>}).args.INFRA_MODE).toBe("isolated");expect(mainEnv(unit)).toMatchObject({DEV_STORE_URL:`http://${rep(unit,"devstore")}:3002`});
     expect(has(compile(root,"dev"),"devstore")).toBe(false);
     save(root,isolatedBuild());expect(has(compile(root,"test"),"devstore")).toBe(false);expect(has(compile(root,"dev"),"devstore")).toBe(true);
   });

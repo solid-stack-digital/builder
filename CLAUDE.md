@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`@solid-stack/builder` (V3.1.0) is a TypeScript ESM CLI (`builder` / `solid-builder`) that compiles a service's `build.json` or a system's `mesh.json` into Docker Compose and drives the `dev` / `prod` / `test` workflows. Node ≥ 20, pnpm 11. Runtime commands need Docker Engine + Compose.
+`@solid-stack/builder` (V4.0.0) is a TypeScript ESM CLI (`builder` / `solid-builder`) that compiles a service's `build.json` or a system's `mesh.json` into Docker Compose, drives the `dev` / `prod` / `test` workflows, and exports deployable Dockerfiles. Node ≥ 20, pnpm 11. Runtime commands need Docker Engine + Compose.
 
 ## Commands
 
@@ -40,7 +40,8 @@ CI (`.github/workflows/ci.yml`) runs typecheck, build and the legacy gate on Nod
 
 Pipeline: **config → stage resolution → graph → Compose compilation → runner**.
 
-- **CLI** (`src/cli.ts`, `src/commands/<group>/commands/<verb>/{command,handler}.ts`): commander wiring for `service up|down|export`, `mesh up|down|check`, `check`, `prune`. Handlers are thin and delegate to `src/core`.
+- **CLI** (`src/cli.ts`, `src/commands/<group>/commands/<verb>/{command,handler}.ts`): commander wiring for `service up|down|export`, `mesh up|down|check|export`, `check`, `prune`. Handlers are thin and delegate to `src/core`.
+- **Dockerfile parser & export** (`src/core/dockerfile/`): `parseDockerfile`, `targetClosure`, `assertBuildArgs`, `renderExport`, `exportDockerfile`.
 - **Schemas** (`src/core/buildSchema.ts`, `src/core/mesh/meshSchema.ts`): Zod is the source of truth. `scripts/generate-schemas.ts` emits `schemas/build-schema.json` and `schemas/mesh-schema.json` (definition names `BuildJsonV3` / `MeshJsonV3`). Public types are in `src/types/index.ts`.
 - **Config resolution** (`src/core/config/`): `resolveBuildStage` merges base config with stage overlays (`base → dev|prod|test`; `e2e` is `base → prod → e2e`) and records per-key origins for diagnostics. `resolveMeshStage` does the same for meshes. `serviceGraph` / `lifecycleGraph` build the requisite graph (which modules run and how they wait). `references.ts` resolves `${node.source.main.endpoints.x.prop}` references. `publication.ts` / `hostPorts.ts` handle `publicPort` (including `AUTO`).
 - **Mesh** (`src/core/mesh/`): `loadMeshSources` loads each source's `build.json`, `applyMeshExtends` applies `extends` overlays such as requisite rewrites (`"source.backend": false, "backend": "dependency"`), and `compileMeshComposition` then feeds the same graph compiler.
@@ -52,5 +53,5 @@ Pipeline: **config → stage resolution → graph → Compose compilation → ru
 ## Docs layout
 
 - `docs/` holds the public user docs (reference, concepts, guides, migration). Behavior changes usually need matching doc updates, and these docs are tested.
-- `.docs/` holds internal, normative material for developers and agents. The current specs are `.docs/specs_v3/spec_v3.0.0.md` and `feature_spec_v3.1.0.md`, plus `.docs/EXECUTION_MODEL.md`. `.docs/execution_docs/NN-implement_*` holds per-release implementation plans and bug-fix audits; the latest is `05-implement_v3.1` (buildArgs). `specs_v0.9`/`specs_v2` are historical, even though `.docs/README.md` still points at `specs_v2`.
+- `.docs/` holds internal, normative material for developers and agents. The current specs are `.docs/specs_v3/spec_v3.0.0.md` plus feature specs through `feature_spec_v4.0.0.md`, and `.docs/EXECUTION_MODEL.md`. `.docs/execution_docs/NN-implement_*` holds per-release implementation plans and bug-fix audits; the latest is `08-implement_v4.0`. `specs_v0.9`/`specs_v2` are historical.
 - Release notes use Changesets (`.changeset/`) and `CHANGELOG.md`.

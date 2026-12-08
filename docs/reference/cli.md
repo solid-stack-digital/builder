@@ -15,6 +15,8 @@ The installed package exposes `builder` and `solid-builder`. Use `-C <dir>` to s
 | `builder mesh up dev\|prod\|test [-d] [--dry-run] [-C dir]` | Integrated mesh; `test` runs source tests then global E2E. |
 | `builder mesh down [dev\|prod\|test] [-C dir]` | Stop saved mesh runtime. |
 | `builder service export env [dev\|prod\|test\|e2e] [-C dir] [--full]` | Export resolved main environment; no tester export. |
+| `builder service export dockerfile <stage> --out <path> [--full] [-C dir]` | Export a deployable Dockerfile for a service stage (`dev\|prod\|test\|e2e`). |
+| `builder mesh export dockerfile <source> <stage> --out <path> [-C dir]` | Export a deployable Dockerfile for a mesh source stage (`dev\|prod\|e2e`). |
 | `builder prune [--volumes] [--dry-run]` | Prune only stopped Builder-labelled containers and unused Builder-labelled networks; `--volumes` adds labelled volumes. Use project-specific `down` for project cleanup. |
 
 `up` also accepts `--debug`, `--skip-checks`, and `--silence-warnings` where shown by `--help`. Detached mode is for long-lived dev/prod, not test workflows. There is no public `mesh up test-e2e` or `mesh up test-unit`. `test-unit` and `test-e2e` never select matching Dockerfile targets; see the [stage matrix](stage-matrix.md). `down` may retain compatibility phase names to recover saved runs even when `up` no longer accepts them.
@@ -40,6 +42,7 @@ These combinations are rejected with exit code 2 before anything runs, because t
 | Combination | Why |
 |---|---|
 | `--silent` or `--logfile` with `service export env` | Export may prompt before overwriting files. |
+| `--silent` or `--logfile` with `service export dockerfile` or `mesh export dockerfile` | Export prints `context:` and `dockerfile:` paths. |
 | `--silent` or `--logfile` with `--dry-run --debug` | The compiled YAML is the output. |
 
 `--help` and `--version` always print normally.

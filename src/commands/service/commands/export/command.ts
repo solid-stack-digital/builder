@@ -1,4 +1,6 @@
 import { Argument, type Command } from "commander";
+import type { Environment } from "../../../../types/index.js";
+import { handleExportServiceDockerfile } from "./dockerfile.js";
 import { handleExportEnv } from "./handler.js";
 
 export function registerExportCommand(service: Command): void {
@@ -19,6 +21,20 @@ export function registerExportCommand(service: Command): void {
         projectDir: options.projectDir,
         full: Boolean(options.full),
         silenceWarnings: options.silenceWarnings,
+      });
+    });
+
+  command.command("dockerfile")
+    .description("Export a deployable Dockerfile for a service stage")
+    .addArgument(new Argument("<stage>", "Stage to export").choices(["dev", "prod", "test", "e2e"]))
+    .requiredOption("--out <path>", "Output Dockerfile path")
+    .option("-C, --project-dir <dir>", "Service project directory (defaults to cwd)")
+    .option("--full", "Export dev with mock dependencies and integrated infra mode")
+    .action(async (stage: Environment, options: { projectDir?: string; out: string; full?: boolean }) => {
+      await handleExportServiceDockerfile(stage, {
+        projectDir: options.projectDir,
+        out: options.out,
+        full: Boolean(options.full),
       });
     });
 }
