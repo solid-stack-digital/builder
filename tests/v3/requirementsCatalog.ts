@@ -112,6 +112,21 @@ export function buildV3Catalog():V3Case[]{
     ["MOD12","compileApplicationEnv output","Application environment contains no mode keys"],
     ["MOD13","Real Compose interpolation of override build.args","Unset variable fails; set and default values resolve"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify build-time modes and strict build args",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["EXP01","Dockerfile with directives and ARG defaults","Export inserts header after directives and fills resolved defaults"],
+    ["EXP02","Non-last target vs last target and --full/test/e2e","Non-last target appends FROM <target>; modes match workflow"],
+    ["EXP03","ARG redeclared globally and across stages","Every matching ARG declaration gets the resolved default"],
+    ["EXP04","Build arg values with quotes, dollars, backslashes, empty, newline","Special characters are escaped; newline fails"],
+    ["EXP05","Unvalued closure ARG vs global/inherited/platform/predefined/outside","Missing value fails; valid defaults and exemptions pass"],
+    ["EXP06","Endpoint-referencing arg, supplied HTTP_PROXY without ARG, extra buildKeys","Export rejects with ScriptError and writes nothing"],
+    ["EXP07","CRLF, BOM, backtick escape, heredoc and multiline ARG","Formatting and heredoc survive; escaping uses backtick"],
+    ["EXP08","Repeated exports of the same project","Output is byte-identical and free of absolute paths"],
+    ["EXP09","Mesh sources sharing one directory with different buildArgs","Each exports independently; unknown source lists names"],
+    ["EXP10","Hand-written --out, source Dockerfile, directory, prior export","Hand-written and dir fail untouched; prior export is overwritten"],
+    ["EXP11","Dockerfile.dockerignore present, removed, or hand-written at target","Copied with header, stale removed, hand-written fails"],
+    ["EXP12","CLI flags, missing --out, invalid stage/--full/--silent/--logfile","Invalid flags exit 2; success prints context and dockerfile lines"],
+    ["EXP13","Real Docker build equivalence between Compose and exported Dockerfile","Built image output and Config match Compose build"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify Dockerfile export",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
   for(const line of mapping.split("\n")){
@@ -119,7 +134,7 @@ export function buildV3Catalog():V3Case[]{
     if(cols.length>=4&&cols[1]?.includes("§")){const section=cols[1]!;for(const id of expandIds(cols[2]??"")){const current=sections.get(id)??new Set<string>();current.add(section);sections.set(id,current);}}
     if(cols.length>=6&&/^\d+$/.test(cols[1]??"")){for(const [index,cases] of [[1,2],[3,4]] as const){const number=Number(cols[index]);if(!Number.isInteger(number)||number<1||number>61)continue;for(const id of expandIds(cols[cases]??"")){const current=invariants.get(id)??new Set<number>();current.add(number);invariants.set(id,current);}}}
   }
-  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
+  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13","EXP13"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
   const tests=sourceIndex();
   return [...descriptions].sort(([a],[b])=>a.localeCompare(b)).map(([id,value])=>({id,title:value.setup,specSections:[...sections.get(id)??["verification"]],invariantIds:[...invariants.get(id)??[]].sort((a,b)=>a-b),layer:isDockerCase(id)?"D":/^(RUN|MSH|OPS|CLI)/.test(id)?"W":/^(CFG|MER|GRF|REF|ENV|PUB)/.test(id)?"U":"I",fixture:isDockerCase(id)?"tests/v3/docker":"tests/v3/support/fixtures.ts",setup:value.setup,action:value.action,expected:value.expected,testFile:tests.get(id)??""}));
 }
