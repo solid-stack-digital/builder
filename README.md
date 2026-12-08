@@ -1,10 +1,16 @@
-# Solid Stack Builder V3
+# Solid Stack Builder V4
 
-Builder 3.3.0 compiles a service's `build.json` or a system's `mesh.json` into Docker Compose. Services declare possible runtime modules; explicit **requisites** select which modules run and how they wait. Mesh sources stay independently runnable, with explicit `extends` rewrites when a real service replaces a local mock. Main services can declare stage-aware Docker `buildArgs`, and isolated runs can start local helper modules through `on-inframode-isolated`. The global `--silent` and `--logfile <dir>` flags reduce terminal output to a single result line (see [output modes](docs/reference/cli.md#output-modes)).
+Builder 4.0.0 compiles a service's `build.json` or a system's `mesh.json` into Docker Compose. Services declare possible runtime modules; explicit **requisites** select which modules run and how they wait. Mesh sources stay independently runnable, with explicit `extends` rewrites when a real service replaces a local mock. Main services can declare stage-aware Docker `buildArgs`, `EXEC_MODE`/`INFRA_MODE` are passed at build time, isolated runs can start local helper modules through `on-inframode-isolated`, and a service or mesh build can be exported as a standalone Dockerfile. The global `--silent` and `--logfile <dir>` flags reduce terminal output to a single result line (see [output modes](docs/reference/cli.md#output-modes)).
 
-The source package declares version 3.3.0. This checkout does not imply that version has been published to a package registry. For a local checkout, run `pnpm install`, `pnpm build`, and `node dist/bin.js --version`. The package exposes both `builder` and `solid-builder` when installed. Node.js 20 or newer and Docker Engine with Compose are required for runtime commands.
+The source package declares version 4.0.0. This checkout does not imply that version has been published to a package registry. For a local checkout, run `pnpm install`, `pnpm build`, and `node dist/bin.js --version`. The package exposes both `builder` and `solid-builder` when installed. Node.js 20 or newer and Docker Engine with Compose are required for runtime commands.
 
-[Builder V3 documentation](docs/README.md)
+[Builder documentation](docs/README.md)
+
+[Build and runtime env](docs/concepts/build-and-runtime-env.md)
+
+[Dockerfile export reference](docs/reference/dockerfile-export.md)
+
+[Upgrade from Builder 3.3.0](docs/migration/v3.3-to-v4.0.md)
 
 [Upgrade from Builder 2.2.0](docs/migration/v2.2-to-v3.0.md)
 

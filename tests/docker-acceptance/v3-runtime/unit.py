@@ -1,7 +1,7 @@
 import json
 import os
 from pathlib import Path
-if os.environ.get("EXEC_MODE") != "test" or os.environ.get("INFRA_MODE") != "isolated":
+if Path("/tmp/build-mode").read_text() != "test isolated":
     raise SystemExit(11)
 markers = Path(os.environ.get("MARKER_DIR", "/markers"))
 markers.mkdir(parents=True, exist_ok=True)

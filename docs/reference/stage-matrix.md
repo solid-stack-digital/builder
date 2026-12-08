@@ -1,6 +1,6 @@
 # Workflow and stage matrix
 
-Configuration stage, main Dockerfile target, execution variables, and workflow phase are separate concepts. Only main receives Builder's `EXEC_MODE` and `INFRA_MODE`. `PORT`, when present, is the primary **internal** endpoint port.
+Configuration stage, main Dockerfile target, execution variables, and workflow phase are separate concepts. Only main receives Builder's `EXEC_MODE` and `INFRA_MODE` as build-time `ARG`s (not runtime `environment`). `PORT`, when present, is the primary **internal** endpoint port at runtime.
 
 | Command or phase | Config overlay | Main target | `EXEC_MODE` | `INFRA_MODE` | Main dotenv | Tester dotenv |
 |---|---|---|---|---|---|---|

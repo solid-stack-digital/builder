@@ -12,7 +12,7 @@ describe("real Docker build arguments",()=>{
     const f=dockerFixture("bar25"),build=basicBuild();build.name=f.name;
     build.services.main.buildArgs={BUILD_FEATURE_FLAG:"v3.1-verified"};
     write(f,"build.json",JSON.stringify(build));
-    write(f,"Dockerfile",`FROM ${f.image} AS dev\nARG BUILD_FEATURE_FLAG\nRUN test "$BUILD_FEATURE_FLAG" = "v3.1-verified"\nCMD ["python", "/runtime/serve.py"]\nHEALTHCHECK CMD true\nFROM dev AS test\nFROM dev AS prod\n`);
+    write(f,"Dockerfile",`FROM ${f.image} AS dev\nARG EXEC_MODE\nARG INFRA_MODE\nARG BUILD_FEATURE_FLAG\nRUN test "$BUILD_FEATURE_FLAG" = "v3.1-verified"\nCMD ["python", "/runtime/serve.py"]\nHEALTHCHECK CMD true\nFROM dev AS test\nFROM dev AS prod\n`);
     const compiled=compileServiceComposition("prod",f.root,{validationMode:true});
     const composeFile=path.join(f.root,"compiled.yml");fs.writeFileSync(composeFile,stringify(compiled.compose));
     const imageName=`${compiled.projectName}-main`;

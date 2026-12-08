@@ -1,4 +1,6 @@
 FROM node:20-alpine AS dev
+ARG EXEC_MODE
+ARG INFRA_MODE
 WORKDIR /app
 COPY server.mjs ./server.mjs
 CMD ["node", "server.mjs"]
@@ -6,3 +8,4 @@ HEALTHCHECK --interval=2s --timeout=2s --retries=5 CMD node -e "require('node:ht
 FROM dev AS test
 CMD ["node", "-e", "process.exit(0)"]
 FROM dev AS prod
+ARG FEATURE

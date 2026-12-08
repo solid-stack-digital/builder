@@ -1,16 +1,16 @@
-# Builder V3 documentation
+# Builder documentation
 
-Builder 3.3.0 uses explicit service graphs, supports first-class main-service Docker build arguments, lets isolated runs start local helper modules, and can reduce terminal output to a single result line with `--silent` or `--logfile`. A `build.json` names a standalone main, a tester, and optional ordinary Compose modules. Requisites make ordinary modules reachable; `requirement` includes, `dependency` waits for health, and `prerequisite` waits for successful completion. A `mesh.json` imports independently runnable sources and may explicitly rewrite their requisites and environment.
+Builder 4.0.0 uses explicit service graphs, passes `EXEC_MODE` and `INFRA_MODE` at build time, supports first-class main-service Docker build arguments, lets isolated runs start local helper modules, can export a service or mesh build as a deployable Dockerfile, and can reduce terminal output to a single result line with `--silent` or `--logfile`. A `build.json` names a standalone main, a tester, and optional ordinary Compose modules. Requisites make ordinary modules reachable; `requirement` includes, `dependency` waits for health, and `prerequisite` waits for successful completion. A `mesh.json` imports independently runnable sources and may explicitly rewrite their requisites and environment.
 
-Start with [installation](getting-started/installation.md), the [service quickstart](getting-started/service-quickstart.md), and the [mesh quickstart](getting-started/mesh-quickstart.md). Existing 2.2.0 users should follow the [V3 migration guide](migration/v2.2-to-v3.0.md).
+Start with [installation](getting-started/installation.md), the [service quickstart](getting-started/service-quickstart.md), and the [mesh quickstart](getting-started/mesh-quickstart.md). Existing 3.3.0 users should follow the [4.0 migration guide](migration/v3.3-to-v4.0.md). Existing 2.2.0 users should follow the [V3 migration guide](migration/v2.2-to-v3.0.md).
 
 Existing 3.0.0 projects can use the [3.1 build arguments guide](migration/v3.0-to-v3.1.md). Existing 3.1.0 projects can use the [3.2 isolated overlay guide](migration/v3.1-to-v3.2.md).
 
 ## Reference
 
 - [build.json](reference/build-json.md), [mesh.json](reference/mesh-json.md), [JSON Schemas](reference/json-schemas.md), and [identifier rules](reference/identifier-rules.md)
-- [Stages](reference/stage-matrix.md), [environment precedence](reference/environment-precedence.md), and [endpoint properties](reference/endpoint-properties.md)
-- [Dockerfile](reference/dockerfile-contract.md), [ordinary Compose modules](reference/dependency-compose-contract.md), [main overrides](reference/override-compose-contract.md), and [CLI](reference/cli.md)
+- [Stages](reference/stage-matrix.md), [environment precedence](reference/environment-precedence.md), [build and runtime env](concepts/build-and-runtime-env.md), and [endpoint properties](reference/endpoint-properties.md)
+- [Dockerfile](reference/dockerfile-contract.md), [Dockerfile export](reference/dockerfile-export.md), [ordinary Compose modules](reference/dependency-compose-contract.md), [main overrides](reference/override-compose-contract.md), and [CLI](reference/cli.md)
 
 ## Workflows
 

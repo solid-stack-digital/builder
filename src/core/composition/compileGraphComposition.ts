@@ -10,7 +10,9 @@ import { executionProfile } from "../config/executionProfile.js";
 import { allocateHostPorts } from "../config/hostPorts.js";
 import { resolveInsideProject, resolveApplicationDockerfile } from "../config/pathSafety.js";
 import { resolvePublicationIntent } from "../config/publication.js";
-import { interpolateBuilderReferences } from "../config/references.js";
+import { collectBuilderReferences, interpolateBuilderReferences } from "../config/references.js";
+import { assertBuildArgs } from "../dockerfile/assertBuildArgs.js";
+import { composeInterpolator, needsInterpolation, type BuildArgsByService, type ComposeInterpolator } from "./interpolateBuildArgs.js";
 import { buildDeclaredGraph, selectReachableGraph } from "../config/serviceGraph.js";
 import type { EffectiveBuildConfig, EffectiveGraph, EffectiveMain, EffectiveMeshConfig, GraphNode, NodeId, Origin, ResolvedEndpoint } from "../config/types.js";
 import { displayNode, nodeId } from "../config/types.js";
@@ -23,7 +25,7 @@ import { GeneratedComposeNameAllocator } from "./generatedNames.js";
 import { loadComposeDocument } from "./loadCompose.js";
 import { mergeMainOverride } from "./mergeMainOverride.js";
 import { namespaceDependencyCompose } from "./namespaceDependencyCompose.js";
-import type { CompiledComposition, ComposeDocument, ComposeService, DeferredHealthCheck, MaterializedModule } from "./types.js";
+import type { CompiledComposition, ComposeDocument, ComposeService, DeferredHealthCheck, MainBuild, MaterializedModule } from "./types.js";
 import { validateMaterializedComposeFiles } from "./validateMaterializedComposeFiles.js";
 import { validateMaterializedComposeBuildInputs } from "./validateMaterializedComposeBuildInputs.js";
 import { validateAndPrepareMainOverride } from "./validateOverrideCompose.js";
@@ -31,7 +33,7 @@ import { validateServiceCompose } from "./validateServiceCompose.js";
 import { compileTester } from "./compileTester.js";
 import { assertMainDockerfileContract } from "../checkers/checkDockerfileContract.js";
 
-export interface GraphCompileInput { stage: Environment; composition: "service"|"mesh"; projectDir: string; name: string; instances: Map<string,EffectiveBuildConfig>; mesh?: EffectiveMeshConfig; full?: boolean; validationMode?: boolean }
+export interface GraphCompileInput { stage: Environment; composition: "service"|"mesh"; projectDir: string; name: string; instances: Map<string,EffectiveBuildConfig>; mesh?: EffectiveMeshConfig; full?: boolean; validationMode?: boolean; interpolate?: ComposeInterpolator }
 export const BUILDER_OWNER_LABEL="dev.solidstack.builder.owned";
 const unique = (array: string[]): string[] => [...new Set(array)];
 const copyOrigin = (origin: Origin, root: string|undefined): Origin => root ? {...origin,meshRoot:root} : origin;
@@ -80,7 +82,10 @@ function resolveJsonBuildArgs(node:GraphNode,graph:EffectiveGraph,endpoints:Map<
   return output;
 }
 function assertNoReservedBuildArgs(args:Record<string,string>,origin:(key:string)=>Origin,stage:Environment,composition:"service"|"mesh"):void{
-  for(const key of Object.keys(args))if(key.startsWith("BUILDER_")){const where=origin(key);throw new ConfigError({sourceFile:where.sourceFile,configPath:where.configPath,stage,composition,reason:"BUILDER_ build arguments are reserved for Builder",value:key});}
+  for(const key of Object.keys(args)){
+    if(key===EXEC_MODE_KEY||key===INFRA_MODE_KEY){const where=origin(key);throw new ConfigError({sourceFile:where.sourceFile,configPath:where.configPath,stage,composition,reason:"Builder-owned build argument cannot be set by configuration",value:key});}
+    if(key.startsWith("BUILDER_")){const where=origin(key);throw new ConfigError({sourceFile:where.sourceFile,configPath:where.configPath,stage,composition,reason:"BUILDER_ build arguments are reserved for Builder",value:key});}
+  }
 }
 function validateReserved(node:GraphNode,keys:string[],stage:Environment,composition:"service"|"mesh"):void{
   for(const key of keys)if(key in node.declaration.env){const origin=node.envOrigins.get(key)??node.origin;assertNoBuilderOwnedEnvKeys({[key]:node.declaration.env[key]},[key],{sourceFile:origin.sourceFile,configPath:origin.configPath.replace(/\.env\.[^.]+$/,'.env'),stage,composition});}
@@ -91,13 +96,15 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
   const mainServiceNames=new Map<NodeId,string>(),modules=new Map<NodeId,MaterializedModule>(),runtimeServiceNames:string[]=[],deferredHealthChecks:DeferredHealthCheck[]=[];
   const mainOverrideEnv=new Map<NodeId,Record<string,string|null>>();
   const mainOverrideBuildArgs=new Map<NodeId,Record<string,string>>();
+  const mainLocations=new Map<NodeId,{contextDir:string;dockerfile:string}>();
   for(const [id,node] of [...graph.nodes].sort(([a],[b])=>a.localeCompare(b))){
     if(node.kind==="main"){
-      resolveApplicationDockerfile(node.projectDir,"Dockerfile",input.stage);
+      const dockerfilePath=resolveApplicationDockerfile(node.projectDir,"Dockerfile",input.stage);
       assertMainDockerfileContract(node.projectDir,profile.mainTarget);
       const serviceName=allocator.allocate(JSON.stringify([id,"main"]),node.meshRoot??"main");mainServiceNames.set(id,serviceName);
       const service=mainSeed(input.stage);
       const build=service.build as Record<string,unknown>;build.context=path.relative(input.projectDir,node.projectDir).replace(/\\/g,"/")||".";build.dockerfile="Dockerfile";build.target=profile.mainTarget;service.build=build;
+      mainLocations.set(id,{contextDir:path.resolve(input.projectDir,String(build.context)),dockerfile:dockerfilePath});
       service.env_file=[{path:path.relative(input.projectDir,path.join(node.projectDir,`.env.${profile.envStage}`)).replace(/\\/g,"/"),required:false}];
       const selected=selectedOverride(input.instances.get(node.meshRoot??"")!,"main");
       if(selected){const file=resolveInsideProject(selected.origin.projectDir,selected.path,{sourceFile:selected.origin.sourceFile,configPath:selected.origin.configPath,stage:input.stage});const raw=loadComposeDocument(file,{sourceFile:selected.origin.sourceFile,configPath:selected.origin.configPath,stage:input.stage,composition:input.composition});const rebased=rebaseAppOverridePaths(raw,selected.origin.projectDir,input.projectDir);const prepared=validateAndPrepareMainOverride(rebased,{file,stage:input.stage,expectedBuildContext:String(build.context),buildContextBaseDir:input.projectDir,allocator,resourceNamespace:node.meshRoot??"main"});validateMaterializedComposeFiles(raw,file,input.stage,{baseDir:selected.origin.projectDir,composition:input.composition});for(const section of ["volumes","networks","configs","secrets"] as const)if(prepared.resources[section])mergeDocument(compose,{services:{},[section]:prepared.resources[section]} as ComposeDocument,selected.origin,input.stage);
@@ -146,24 +153,58 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
   const testerMetadata=profile.attachTester?compileTester({tester,origin:testerOrigin,serviceOrigin,envOrigins:testerEnvOrigins,graph,endpoints,stage:input.stage,composition:input.composition,projectDir:input.projectDir,allocator,validationOnly:true}):undefined;
   const allocations=allocateHostPorts(input.projectDir,input.stage,intents.map(item=>({logicalPath:item.logicalPath,requested:item.requestedPort})),Boolean(input.validationMode),{sourceFile:input.mesh?.sourceFile??input.instances.get("")!.sourceFile,composition:input.composition});
   for(const item of intents){const record=endpoints.get(item.nodeId)![item.endpoint]!;record.publicPort=allocations.get(item.logicalPath)!;const owner=graph.nodes.get(item.nodeId)!.kind==="main"?mainServiceNames.get(item.nodeId)!:modules.get(item.nodeId)!.endpointOwnerMap.get(item.endpoint)!;addPort(compose.services[owner]!,record);}
+  const pendingInterpolation:Record<string,Record<string,string>>={};
+  const pendingMainInfo=new Map<NodeId,{serviceName:string;contextDir:string;dockerfile:string;unescapedArgs:Record<string,string>;referenceArgKeys:string[]}>();
+  const serviceNameToNodeId=new Map<string,NodeId>();
   for(const [id,node] of graph.nodes){const primary=Object.values(node.declaration.endpoints).find(endpoint=>endpoint.primary);const reserved=node.kind==="main"?[EXEC_MODE_KEY,INFRA_MODE_KEY,...(primary?[PORT_KEY]:[])]:[EXEC_MODE_KEY,INFRA_MODE_KEY];validateReserved(node,reserved,input.stage,input.composition);
     if(node.kind==="main"){
-      const service=compose.services[mainServiceNames.get(id)!]!,override=mainOverrideEnv.get(id)??{};
+      const serviceName=mainServiceNames.get(id)!;
+      const service=compose.services[serviceName]!,override=mainOverrideEnv.get(id)??{};
       assertNoBuilderOwnedEnvKeys(override,reserved,{sourceFile:node.origin.sourceFile,configPath:"services.main.override-compose.environment",stage:input.stage,composition:input.composition});
       assertDotenvDoesNotDefineKeys(path.join(node.projectDir,`.env.${profile.envStage}`),reserved,{configPath:`.env.${profile.envStage}`,stage:input.stage,composition:input.composition});
       const buildEnv=resolveJsonEnv(node,graph,endpoints,input.stage,input.composition,new Set(Object.keys(override).filter(key=>node.envOrigins.get(key)?.scope!=="mesh")));
       const sourceEnv=Object.fromEntries(Object.entries(buildEnv).filter(([key])=>node.envOrigins.get(key)?.scope!=="mesh"));
       const meshEnv=Object.fromEntries(Object.entries(buildEnv).filter(([key])=>node.envOrigins.get(key)?.scope==="mesh"));
-      service.environment={...sourceEnv,...override,...meshEnv,EXEC_MODE:profile.execMode,INFRA_MODE:profile.infraMode,...(primary?{PORT:String(primary.port)}:{})};
+      service.environment={...sourceEnv,...override,...meshEnv,...(primary?{PORT:String(primary.port)}:{})};
       const overrideArgs=mainOverrideBuildArgs.get(id)??{},shadowedArgs=new Set(Object.keys(overrideArgs).filter(key=>node.buildArgsOrigins.get(key)?.scope!=="mesh"));
       const resolvedArgs=resolveJsonBuildArgs(node,graph,endpoints,input.stage,input.composition,shadowedArgs);
       const sourceArgs=Object.fromEntries(Object.entries(resolvedArgs).filter(([key])=>node.buildArgsOrigins.get(key)?.scope!=="mesh"));
       const meshArgs=Object.fromEntries(Object.entries(resolvedArgs).filter(([key])=>node.buildArgsOrigins.get(key)?.scope==="mesh"));
-      const effectiveArgs={...sourceArgs,...overrideArgs,...meshArgs};
-      if(Object.keys(effectiveArgs).length||mainOverrideBuildArgs.has(id))(service.build as Record<string,unknown>).args=effectiveArgs;
+      const effectiveArgs:Record<string,string>={...sourceArgs,...overrideArgs,...meshArgs,[EXEC_MODE_KEY]:profile.execMode,[INFRA_MODE_KEY]:profile.infraMode};
+      (service.build as Record<string,unknown>).args=effectiveArgs;
+      const unescapedArgs:Record<string,string>={};
+      for(const [k,v] of Object.entries(sourceArgs))unescapedArgs[k]=v.replace(/\$\$/g,"$");
+      for(const [k,v] of Object.entries(overrideArgs)){if(k in meshArgs)continue;if(needsInterpolation(v)){(pendingInterpolation[serviceName]??={})[k]=v;}else{unescapedArgs[k]=v.replace(/\$\$/g,"$");}}
+      for(const [k,v] of Object.entries(meshArgs))unescapedArgs[k]=v.replace(/\$\$/g,"$");
+      unescapedArgs[EXEC_MODE_KEY]=profile.execMode;
+      unescapedArgs[INFRA_MODE_KEY]=profile.infraMode;
+      const referenceArgKeys:string[]=[];
+      const mainDecl=node.declaration as EffectiveMain;
+      for(const [k,rawVal] of Object.entries(mainDecl.buildArgs)){if(shadowedArgs.has(k))continue;const origin=node.buildArgsOrigins.get(k)??node.origin;if(collectBuilderReferences(rawVal,{graph,endpoints,consumer:node.id,origin,stage:input.stage,composition:input.composition}).length>0)referenceArgKeys.push(k);}
+      const loc=mainLocations.get(id)!;
+      pendingMainInfo.set(id,{serviceName,contextDir:loc.contextDir,dockerfile:loc.dockerfile,unescapedArgs,referenceArgKeys});
+      serviceNameToNodeId.set(serviceName,id);
     }else{
       const module=modules.get(id)!;for(const name of module.serviceNames){const service=compose.services[name]!;const defaults=normalizeComposeEnvironment(service.environment,`services.${name}.environment`);assertNoBuilderOwnedEnvKeys(defaults,[EXEC_MODE_KEY,INFRA_MODE_KEY],{sourceFile:module.sourceFile,configPath:`services.${name}.environment`,stage:input.stage,composition:input.composition});service.environment={...defaults,...resolveJsonEnv(node,graph,endpoints,input.stage,input.composition,new Set())};}
     }
+  }
+  if(Object.keys(pendingInterpolation).length>0){
+    const interpolated=(input.interpolate??composeInterpolator)(input.projectDir,pendingInterpolation as BuildArgsByService);
+    for(const [serviceName,resolvedMap] of Object.entries(interpolated)){
+      const buildArgs=(compose.services[serviceName]!.build as Record<string,unknown>).args as Record<string,string>;
+      const nid=serviceNameToNodeId.get(serviceName)!;
+      const info=pendingMainInfo.get(nid)!;
+      for(const [k,v] of Object.entries(resolvedMap)){
+        buildArgs[k]=v.replace(/\$/g,"$$$$");
+        info.unescapedArgs[k]=v;
+      }
+    }
+  }
+  const mainBuilds=new Map<NodeId,MainBuild>();
+  for(const [id,info] of [...pendingMainInfo].sort(([a],[b])=>a.localeCompare(b))){
+    assertBuildArgs({dockerfile:info.dockerfile,target:profile.mainTarget,args:info.unescapedArgs,stage:input.stage,composition:input.composition});
+    const buildObj=compose.services[info.serviceName]!.build as Record<string,unknown>;
+    mainBuilds.set(id,{contextDir:info.contextDir,dockerfile:info.dockerfile,target:profile.mainTarget,args:info.unescapedArgs,referenceArgKeys:info.referenceArgKeys,buildKeys:Object.keys(buildObj)});
   }
   for(const edge of graph.edges){if(edge.kind==="requirement")continue;const consumer=graph.nodes.get(edge.consumer)!,target=graph.nodes.get(edge.target)!;const targetName=target.kind==="main"?mainServiceNames.get(edge.target)!:modules.get(edge.target)!.representative;const memberNames=consumer.kind==="main"?[mainServiceNames.get(edge.consumer)!]:modules.get(edge.consumer)!.serviceNames;for(const name of memberNames)addComposeCondition(compose.services[name]!,targetName,edge.kind==="dependency"?"service_healthy":"service_completed_successfully");}
   let testerServiceName:string|undefined,testerServiceNames:string[]=[];
@@ -171,5 +212,5 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
   assertComposeLifecycleAcyclic(compose.services,{sourceFile:input.mesh?.sourceFile??input.instances.get("")!.sourceFile,stage:input.stage,composition:input.composition});allocator.assertUnique();
   for(const service of Object.values(compose.services))markOwned(service);
   for(const section of ["networks","volumes"] as const)for(const resource of Object.values(compose[section]??{}))if(resource&&typeof resource==="object"&&!Array.isArray(resource)&&!(resource as {external?:unknown}).external)markOwned(resource as Record<string,unknown>);
-  return {compose,projectName,graph,mainServiceNames,modules,endpoints,runtimeServiceNames:unique(runtimeServiceNames),testerServiceNames,...(testerServiceName?{testerServiceName}:{}),allocations,deferredHealthChecks};
+  return {compose,projectName,graph,mainServiceNames,mainBuilds,modules,endpoints,runtimeServiceNames:unique(runtimeServiceNames),testerServiceNames,...(testerServiceName?{testerServiceName}:{}),allocations,deferredHealthChecks};
 }

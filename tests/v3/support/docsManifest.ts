@@ -1,6 +1,7 @@
 /** Public page inventory reviewed for the V3 documentation refresh. */
 export const currentPages = [
   "docs/README.md",
+  "docs/concepts/build-and-runtime-env.md",
   "docs/concepts/dependency-substitution.md",
   "docs/concepts/endpoint-references.md",
   "docs/concepts/endpoints.md",
@@ -31,6 +32,7 @@ export const currentPages = [
   "docs/migration/v2.2-to-v3.0.md",
   "docs/migration/v3.0-to-v3.1.md",
   "docs/migration/v3.1-to-v3.2.md",
+  "docs/migration/v3.3-to-v4.0.md",
   "docs/recipes/automatic-host-ports.md",
   "docs/recipes/composition-owned-gateway-wiring.md",
   "docs/recipes/dependency-to-dependency-readiness.md",
@@ -43,6 +45,7 @@ export const currentPages = [
   "docs/reference/cli.md",
   "docs/reference/dependency-compose-contract.md",
   "docs/reference/dockerfile-contract.md",
+  "docs/reference/dockerfile-export.md",
   "docs/reference/endpoint-properties.md",
   "docs/reference/environment-precedence.md",
   "docs/reference/identifier-rules.md",
