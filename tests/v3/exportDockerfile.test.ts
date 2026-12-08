@@ -239,7 +239,7 @@ describe("Dockerfile export", () => {
         { composition: "service", stage: "prod", full: false },
         { projectDir: root, out: path.join(root, "Dockerfile") },
       ),
-    ).toThrow(/not generated/);
+    ).toThrow(/--out is the source Dockerfile/);
     expect(fs.readFileSync(path.join(root, "Dockerfile"), "utf8")).toBe(SRC);
 
     const dirOut = path.join(root, "out/dir");
@@ -340,5 +340,38 @@ describe("Dockerfile export", () => {
     } finally {
       spy2.mockRestore();
     }
+  });
+
+  it("[EXP14] rejects Dockerfile whose last instruction ends with a line continuation", () => {
+    const root = writeBasic();
+    expect(() =>
+      renderExport("FROM alpine AS prod\nARG EXEC_MODE INFRA_MODE\nFROM alpine AS other\nRUN true \\\n", {
+        contextDir: root,
+        dockerfile: path.join(root, "Dockerfile"),
+        target: "prod",
+        args: { EXEC_MODE: "prod", INFRA_MODE: "integrated" },
+        referenceArgKeys: [],
+        buildKeys: ["context", "dockerfile", "target", "args"],
+      }),
+    ).toThrow(/line continuation/);
+  });
+
+  it("[EXP15] refuses to overwrite source Dockerfile even when it carries the export header", () => {
+    const root = writeBasic();
+    const headeredSource = `${EXPORT_HEADER}\n${SRC}`;
+    put(root, headeredSource);
+    const sourcePath = path.join(root, "Dockerfile");
+
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: sourcePath }),
+    ).toThrow(/--out is the source Dockerfile/);
+    expect(fs.readFileSync(sourcePath, "utf8")).toBe(headeredSource);
+
+    const symlinkPath = path.join(root, "Dockerfile.link");
+    fs.symlinkSync(sourcePath, symlinkPath);
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: symlinkPath }),
+    ).toThrow(/--out is the source Dockerfile/);
+    expect(fs.readFileSync(sourcePath, "utf8")).toBe(headeredSource);
   });
 });

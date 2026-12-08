@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { ScriptError } from "../../errors/ScriptError.js";
 import type { Environment } from "../../types/index.js";
-import { resolveProjectDir } from "../../utils/paths.js";
+import { canonicalPath, resolveProjectDir } from "../../utils/paths.js";
 import { compileServiceComposition } from "../composition/compileServiceComposition.js";
 import type { ComposeInterpolator } from "../composition/interpolateBuildArgs.js";
 import type { CompiledComposition, MainBuild } from "../composition/types.js";
@@ -90,6 +90,9 @@ export function exportDockerfile(
   const projectDir = resolveProjectDir(options.projectDir);
   const outPath = path.resolve(process.cwd(), options.out);
   const build = resolveMainBuild(request, projectDir, options.interpolate);
+  if (canonicalPath(outPath) === canonicalPath(build.dockerfile)) {
+    throw new ScriptError("Cannot export Dockerfile: --out is the source Dockerfile");
+  }
   const sourceContent = fs.readFileSync(build.dockerfile, "utf8");
   const rendered = renderExport(sourceContent, build);
 

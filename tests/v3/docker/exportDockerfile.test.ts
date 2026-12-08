@@ -96,4 +96,56 @@ describe("real Docker exported Dockerfile equivalence", () => {
       spawnSync("docker", ["image", "rm", "-f", composeImage, exportedImage], { encoding: "utf8" });
     }
   }, 180_000);
+
+  it("[EXP16] builds exported Dockerfile with << shift, chained global args, and quoted COPY --from", () => {
+    const f = dockerFixture("exp16");
+    const build = basicBuild();
+    build.name = f.name;
+    write(f, "build.json", JSON.stringify(build));
+    write(
+      f,
+      "Dockerfile",
+      [
+        "ARG S=build",
+        "ARG BASE=${S}",
+        `FROM ${f.image} AS build`,
+        "RUN echo $((1<<2)) > /tmp/shift",
+        `FROM ${f.image} AS dev`,
+        "ARG EXEC_MODE",
+        "ARG INFRA_MODE",
+        'CMD ["python", "/runtime/serve.py"]',
+        "HEALTHCHECK CMD true",
+        "FROM dev AS test",
+        "FROM ${BASE} AS prod",
+        "ARG EXEC_MODE",
+        "ARG INFRA_MODE",
+        'COPY --from="build" /tmp/shift /tmp/shift',
+        'CMD ["python", "/runtime/serve.py"]',
+        "HEALTHCHECK CMD true",
+        "",
+      ].join("\n"),
+    );
+
+    const exportedFile = path.join(f.root, "out/Dockerfile.prod");
+    const exportResult = exportDockerfile(
+      { composition: "service", stage: "prod", full: false },
+      { projectDir: f.root, out: exportedFile },
+    );
+    const exportedImage = `${f.name}-exp16`;
+
+    try {
+      const directBuild = spawnSync(
+        "docker",
+        ["build", "-f", exportResult.dockerfile, "-t", exportedImage, exportResult.context],
+        {
+          cwd: f.root,
+          encoding: "utf8",
+          timeout: 90_000,
+        },
+      );
+      expect(directBuild.status, `${directBuild.stdout}\n${directBuild.stderr}`).toBe(0);
+    } finally {
+      spawnSync("docker", ["image", "rm", "-f", exportedImage], { encoding: "utf8" });
+    }
+  }, 180_000);
 });

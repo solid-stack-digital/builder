@@ -26,6 +26,7 @@ export interface ParsedDockerfile {
   readonly directiveLineCount: number;
   readonly globalArgs: readonly DockerInstruction[];
   readonly stages: readonly DockerStage[];
+  readonly danglingContinuation: boolean;
 }
 
 interface HeredocSpec {
@@ -51,54 +52,42 @@ function stripTrailingContinuation(line: string, escape: "\\" | "`"): string {
   return idx >= 0 ? trimmed.slice(0, idx) : line;
 }
 
-function extractHeredocs(value: string): readonly HeredocSpec[] {
+function stripSurroundingQuotes(word: string): string {
+  if (word.length >= 2) {
+    const first = word[0];
+    const last = word[word.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      return word.slice(1, -1);
+    }
+  }
+  return word;
+}
+
+function extractHeredocs(value: string, escape: "\\" | "`"): readonly HeredocSpec[] {
   const specs: HeredocSpec[] = [];
-  let i = 0;
-  let quote: '"' | "'" | undefined;
-  while (i < value.length) {
-    const ch = value[i];
-    if (ch === undefined) break;
-    if (quote !== undefined) {
-      if (ch === quote) {
-        quote = undefined;
-      }
-      i++;
+  const words = tokenizeWords(value, escape);
+  for (let idx = 0; idx < words.length; idx++) {
+    const word = words[idx];
+    if (word === undefined) continue;
+    const match = /^\d*<<(-?)(.*)$/.exec(word);
+    if (!match) continue;
+    const stripLeadingTabs = match[1] === "-";
+    let rawName = match[2] ?? "";
+    if (rawName.startsWith("<")) {
       continue;
     }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-      i++;
-      continue;
+    if (rawName.length === 0) {
+      const nextWord = words[idx + 1];
+      if (nextWord === undefined) {
+        continue;
+      }
+      rawName = nextWord;
+      idx++;
     }
-    if (ch === "<" && value[i + 1] === "<") {
-      let j = i + 2;
-      let stripLeadingTabs = false;
-      if (value[j] === "-") {
-        stripLeadingTabs = true;
-        j++;
-      }
-      while (j < value.length && (value[j] === " " || value[j] === "\t")) {
-        j++;
-      }
-      const markerChar = value[j];
-      if (markerChar === '"' || markerChar === "'") {
-        const endQuote = value.indexOf(markerChar, j + 1);
-        if (endQuote > j + 1) {
-          specs.push({ tag: value.slice(j + 1, endQuote), stripLeadingTabs });
-          i = endQuote + 1;
-          continue;
-        }
-      } else {
-        const rest = value.slice(j);
-        const match = /^([^\s"'<>]+)/.exec(rest);
-        if (match?.[1] !== undefined) {
-          specs.push({ tag: match[1], stripLeadingTabs });
-          i = j + match[1].length;
-          continue;
-        }
-      }
+    const tag = stripSurroundingQuotes(rawName);
+    if (tag.length > 0) {
+      specs.push({ tag, stripLeadingTabs });
     }
-    i++;
   }
   return specs;
 }
@@ -151,6 +140,7 @@ export function parseDockerfile(source: string): ParsedDockerfile {
     readonly instructions: DockerInstruction[];
   }[] = [];
 
+  let danglingContinuation = false;
   let i = directiveLineCount;
   while (i < lines.length) {
     const rawLine = lines[i] ?? "";
@@ -163,10 +153,12 @@ export function parseDockerfile(source: string): ParsedDockerfile {
     const startLine = i;
     let logical = rawLine;
     let endLine = i;
+    let instructionEndedInContinuation = false;
 
     if (endsWithContinuation(rawLine, escape)) {
       logical = stripTrailingContinuation(rawLine, escape);
       i++;
+      instructionEndedInContinuation = true;
       while (i < lines.length) {
         const nextLine = lines[i] ?? "";
         const nextTrimmed = nextLine.trim();
@@ -181,9 +173,11 @@ export function parseDockerfile(source: string): ParsedDockerfile {
           continue;
         }
         logical += " " + nextLine.trimStart();
+        instructionEndedInContinuation = false;
         break;
       }
     }
+    danglingContinuation = instructionEndedInContinuation;
 
     const headerMatch = /^\s*([A-Za-z]+)(?:\s+(.*))?$/.exec(logical);
     if (!headerMatch || headerMatch[1] === undefined) {
@@ -193,7 +187,7 @@ export function parseDockerfile(source: string): ParsedDockerfile {
     const value = (headerMatch[2] ?? "").trim();
 
     if (keyword === "RUN" || keyword === "COPY" || keyword === "ADD") {
-      const heredocs = extractHeredocs(value);
+      const heredocs = extractHeredocs(value, escape);
       for (const spec of heredocs) {
         let found = false;
         while (i + 1 < lines.length) {
@@ -251,6 +245,7 @@ export function parseDockerfile(source: string): ParsedDockerfile {
     directiveLineCount,
     globalArgs,
     stages,
+    danglingContinuation,
   };
 }
 

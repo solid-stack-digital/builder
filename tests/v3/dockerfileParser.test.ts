@@ -1,6 +1,10 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { assertBuildArgs } from "../../src/core/dockerfile/assertBuildArgs.js";
 import { parseArgEntries, parseDockerfile, parseEnvNames } from "../../src/core/dockerfile/parseDockerfile.js";
 import { targetClosure } from "../../src/core/dockerfile/analyzeDockerfile.js";
+import { fixtureDir } from "./support/fixtures.js";
 
 const names = (src: string, target: string, args: Record<string, string> = {}) =>
   targetClosure(parseDockerfile(src), target, args).map((s) => s.name);
@@ -62,5 +66,54 @@ describe("Dockerfile parser and closure analysis", () => {
   it("[DKF08] rejects variable mount source and stray instructions", () => {
     expect(() => names("FROM alpine AS prod\nCOPY --from=$X /a /a\n", "prod")).toThrow(/from/);
     expect(() => parseDockerfile("RUN true\nFROM alpine\n")).toThrow(/before the first FROM/);
+  });
+
+  it("[DKF09] treats << as a heredoc only at the start of a word", () => {
+    const count = (src: string) => parseDockerfile(src).stages[0]!.instructions.length;
+    for (const line of ["RUN echo $((1<<2))", 'RUN cat <<< "x"', 'RUN echo "<<EOF"']) {
+      expect(count(`FROM a\n${line}\nCMD ["x"]\n`), line).toBe(2);
+    }
+    for (const open of ["<<EOF", "<< EOF", "0<<-EOF", "<<'EOF'"]) {
+      expect(count(`FROM a\nRUN cat ${open}\nFROM b\nEOF\nCMD ["x"]\n`), open).toBe(2);
+    }
+  });
+
+  it("[DKF10] follows quoted --from and mount sources", () => {
+    const src =
+      'FROM a AS one\nFROM a AS two\nFROM a AS prod\nCOPY --from="one" /a /a\nRUN --mount=type=bind,from=\'two\',target=/m true\n';
+    expect(names(src, "prod")).toEqual(["one", "two", "prod"]);
+  });
+
+  it("[DKF11] expands chained global args", () => {
+    const src = "ARG S=one\nARG BASE=${S}\nFROM a AS one\nFROM a AS two\nFROM ${BASE} AS prod\n";
+    expect(names(src, "prod")).toEqual(["one", "prod"]);
+    expect(names(src, "prod", { S: "two" })).toEqual(["two", "prod"]);
+  });
+
+  it("[DKF12] accepts transitive global args used in FROM and rejects unreferenced globals", () => {
+    const dir = fixtureDir("dkf12");
+    const dockerfile = path.join(dir, "Dockerfile");
+    fs.writeFileSync(
+      dockerfile,
+      "ARG S=one\nARG BASE=${S}\nARG Z=1\nFROM a AS one\nFROM a AS two\nFROM ${BASE} AS prod\nARG EXEC_MODE\nARG INFRA_MODE\n",
+    );
+    expect(() =>
+      assertBuildArgs({
+        dockerfile,
+        target: "prod",
+        args: { S: "two" },
+        stage: "prod",
+        composition: "service",
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertBuildArgs({
+        dockerfile,
+        target: "prod",
+        args: { Z: "9" },
+        stage: "prod",
+        composition: "service",
+      }),
+    ).toThrow(/does not declare ARG Z/);
   });
 });
