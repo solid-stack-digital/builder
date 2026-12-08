@@ -53,5 +53,5 @@ Pipeline: **config → stage resolution → graph → Compose compilation → ru
 ## Docs layout
 
 - `docs/` holds the public user docs (reference, concepts, guides, migration). Behavior changes usually need matching doc updates, and these docs are tested.
-- `.docs/` holds internal, normative material for developers and agents. The current specs are `.docs/specs_v3/spec_v3.0.0.md` and `feature_spec_v3.1.0.md`, plus `.docs/EXECUTION_MODEL.md`. `.docs/execution_docs/NN-implement_*` holds per-release implementation plans and bug-fix audits; the latest is `05-implement_v3.1` (buildArgs). `specs_v0.9`/`specs_v2` are historical, even though `.docs/README.md` still points at `specs_v2`.
+- `.docs/` holds internal, normative material for developers and agents. The current specs are `.docs/specs_v3/spec_v3.0.0.md` plus feature specs through `feature_spec_v4.0.0.md`, and `.docs/EXECUTION_MODEL.md`. `.docs/execution_docs/NN-implement_*` holds per-release implementation plans and bug-fix audits; the latest is `08-implement_v4.0`. `specs_v0.9`/`specs_v2` are historical.
 - Release notes use Changesets (`.changeset/`) and `CHANGELOG.md`.
