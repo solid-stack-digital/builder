@@ -34,7 +34,7 @@ describe("real V3.2 isolated overlay",()=>{
     try{
       const up=compose("up","--build","--detach","--wait","main");expect(up.status,`${up.stdout}\n${up.stderr}`).toBe(0);
       for(const marker of ["started-devstore.json","internal-main.json"])expect(fs.existsSync(path.join(f.markers,marker)),marker).toBe(true);
-      expect(compose("exec","-T","main","printenv","INFRA_MODE").stdout.trim()).toBe("isolated");
+      expect(compose("exec","-T","main","cat","/tmp/build-mode").stdout.trim()).toBe("dev isolated");
     }finally{compose("down","--volumes","--remove-orphans");}
     expect(statusByProject(compiled.projectName)).toEqual({containers:[],networks:[],volumes:[]});
   },120_000);

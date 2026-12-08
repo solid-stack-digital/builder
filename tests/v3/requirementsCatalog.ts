@@ -97,6 +97,21 @@ export function buildV3Catalog():V3Case[]{
     ["DKF07","FROM referencing build arg or global ARG default","Closure expands FROM variables"],
     ["DKF08","Variable --from and instruction before first FROM","Parser and closure reject invalid forms"],
   ])descriptions.set(id!,{setup:setup!,action:"Parse Dockerfile and compute target closure",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["MOD01","Every workflow stage (dev, dev --full, test, prod, e2e)","EXEC_MODE and INFRA_MODE are passed as build args"],
+    ["MOD02","Compiled main service environment","EXEC_MODE and INFRA_MODE are absent while PORT remains"],
+    ["MOD03","User sets EXEC_MODE or INFRA_MODE in buildArgs, override or mesh","Compilation rejects the Builder-owned build argument"],
+    ["MOD04","Dockerfile omits a mode ARG or declares it only globally","Compilation rejects the missing stage ARG"],
+    ["MOD05","Mode ARGs declared in closure vs outside closure","Closure stages satisfy mode ARGs; unrelated stages do not"],
+    ["MOD06","Base buildArgs key used only in one target closure","Other targets fail naming both the target and the arg"],
+    ["MOD07","Global ARG used in FROM and predefined args vs unused global ARG","Used FROM arg and predefined args pass; unused global ARG fails"],
+    ["MOD08","ENV setting mode keys in closure and ONBUILD ARG/ENV","Closure ENV and any ONBUILD ARG/ENV fail; outside ENV passes"],
+    ["MOD09","Override build.args containing Compose variable reference","Interpolator runs once, Compose gets $$ escaped, mainBuilds gets raw"],
+    ["MOD10","No override build arg has an unpaired $","Interpolator is not invoked"],
+    ["MOD11","Main build with endpoint reference and mesh sources","mainBuilds records target, paths, referenceArgKeys and mesh entries"],
+    ["MOD12","compileApplicationEnv output","Application environment contains no mode keys"],
+    ["MOD13","Real Compose interpolation of override build.args","Unset variable fails; set and default values resolve"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify build-time modes and strict build args",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
   for(const line of mapping.split("\n")){
@@ -104,7 +119,7 @@ export function buildV3Catalog():V3Case[]{
     if(cols.length>=4&&cols[1]?.includes("§")){const section=cols[1]!;for(const id of expandIds(cols[2]??"")){const current=sections.get(id)??new Set<string>();current.add(section);sections.set(id,current);}}
     if(cols.length>=6&&/^\d+$/.test(cols[1]??"")){for(const [index,cases] of [[1,2],[3,4]] as const){const number=Number(cols[index]);if(!Number.isInteger(number)||number<1||number>61)continue;for(const id of expandIds(cols[cases]??"")){const current=invariants.get(id)??new Set<number>();current.add(number);invariants.set(id,current);}}}
   }
-  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
+  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
   const tests=sourceIndex();
   return [...descriptions].sort(([a],[b])=>a.localeCompare(b)).map(([id,value])=>({id,title:value.setup,specSections:[...sections.get(id)??["verification"]],invariantIds:[...invariants.get(id)??[]].sort((a,b)=>a-b),layer:isDockerCase(id)?"D":/^(RUN|MSH|OPS|CLI)/.test(id)?"W":/^(CFG|MER|GRF|REF|ENV|PUB)/.test(id)?"U":"I",fixture:isDockerCase(id)?"tests/v3/docker":"tests/v3/support/fixtures.ts",setup:value.setup,action:value.action,expected:value.expected,testFile:tests.get(id)??""}));
 }

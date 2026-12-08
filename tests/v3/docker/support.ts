@@ -14,7 +14,7 @@ export function preparedImage():string {
 export function dockerFixture(label:string):DockerFixture {
  const image=preparedImage(),root=fixtureDir(label),nonce=Math.random().toString(36).slice(2,10),name=`v3-${label}-${nonce}`.replace(/[^a-z0-9-]/g,"-");
  const markers=path.join(root,"markers");fs.mkdirSync(markers,{recursive:true});fs.mkdirSync(path.join(root,"e2e"),{recursive:true});
- fs.writeFileSync(path.join(root,"Dockerfile"),`FROM ${image} AS dev\nCMD ["python", "/runtime/serve.py"]\nHEALTHCHECK --interval=1s --timeout=1s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3100/health',timeout=1)"\nFROM dev AS test\nCMD ["python", "/runtime/unit.py"]\nFROM dev AS prod\n`);
+ fs.writeFileSync(path.join(root,"Dockerfile"),`FROM ${image} AS dev\nARG EXEC_MODE\nARG INFRA_MODE\nRUN printf '%s %s' "$EXEC_MODE" "$INFRA_MODE" > /tmp/build-mode\nCMD ["python", "/runtime/serve.py"]\nHEALTHCHECK --interval=1s --timeout=1s --retries=3 CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3100/health',timeout=1)"\nFROM dev AS test\nCMD ["python", "/runtime/unit.py"]\nFROM dev AS prod\n`);
  return {root,markers,name,image,nonce};
 }
 export function write(f:DockerFixture,file:string,content:string):void {const target=path.join(f.root,file);fs.mkdirSync(path.dirname(target),{recursive:true});fs.writeFileSync(target,content);}
