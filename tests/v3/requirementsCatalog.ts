@@ -87,6 +87,16 @@ export function buildV3Catalog():V3Case[]{
     "Unit runner with local modules","Check compiles blocks","Docker isolated dev with local module","Docker unit with local module","Docker unit exit propagation"
   ];
   isolatedOverlayCases.forEach((setup,index)=>{const id=`ISO${String(index+1).padStart(2,"0")}`;descriptions.set(id,{setup,action:"Run V3.2 isolated infra-mode overlay acceptance case",expected:"Isolated overlay behavior matches the V3.2 feature specification"});});
+  for(const [id,setup,expected] of [
+    ["DKF01","Multiline instruction with comments and blank lines","Parser joins continuations and skips comments"],
+    ["DKF02","BOM, CRLF and backtick escape directive","Parser detects escape, CRLF and directiveLineCount"],
+    ["DKF03","Multi-token ARG and both ENV forms","Parser extracts ARG entries and ENV names"],
+    ["DKF04","RUN/COPY heredocs containing FROM and ENV","Parser ignores heredoc bodies"],
+    ["DKF05","Stages linked by FROM, COPY --from, RUN --mount and index","Closure returns transitive dependencies in order"],
+    ["DKF06","Unrelated stage and missing target","Closure excludes unrelated stages and rejects missing target"],
+    ["DKF07","FROM referencing build arg or global ARG default","Closure expands FROM variables"],
+    ["DKF08","Variable --from and instruction before first FROM","Parser and closure reject invalid forms"],
+  ])descriptions.set(id!,{setup:setup!,action:"Parse Dockerfile and compute target closure",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
   for(const line of mapping.split("\n")){
