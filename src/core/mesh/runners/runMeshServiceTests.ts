@@ -14,7 +14,7 @@ export async function runMeshServiceTests(options:MeshRunOptions={},runtime:Test
  for(const [serviceName,service] of rootServices){
   const serviceDir=resolveInsideProject(meshDir,(service as {source:string}).source,{sourceFile:meshPath,configPath:`services.${serviceName}.source`,stage:"test"});
   currentOutput().log(pc.bold(pc.cyan(`\n-> Running full standalone test lifecycle for [${serviceName}]\n`)));
-  const status=await runTest({projectDir:serviceDir,debug:Boolean(options.debug),detach:false,skipBanner:true,silenceWarnings:false,...(options.dryRun!==undefined?{dryRun:options.dryRun}:{})},runtime);
+  const status=await runTest({projectDir:serviceDir,debug:Boolean(options.debug),detach:false,skipBanner:true,silenceWarnings:false,...(options.dryRun!==undefined?{dryRun:options.dryRun}:{}),...(options.cleanImages!==undefined?{cleanImages:options.cleanImages}:{})},runtime);
   if(status!==0)return status;
  }
  return 0;

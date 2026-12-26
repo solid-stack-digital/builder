@@ -26,7 +26,8 @@ export async function handleMeshUp(
   }
   const projectDir = resolveProjectDir(options.projectDir);
   if(options.detach&&stage==="test")throw new ScriptError("--detach applies only to mesh dev/prod; mesh test is finite");
-  const runOptions = { ...options, projectDir };
+  if(options.cleanImages&&stage!=="test")throw new ScriptError("--clean-images applies only to mesh test",{exitCode:2});
+  const runOptions = { ...options, projectDir, cleanImages: Boolean(options.cleanImages) };
   if (!options.skipChecks && !options.dryRun) {
     checkMesh(projectDir, {
       requireTester: true,

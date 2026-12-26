@@ -17,6 +17,7 @@ export async function handleServiceUp(
   const isFull = Boolean(options.full);
   if(isFull&&stage!=="dev")throw new ScriptError("--full applies only to service dev");
   if(options.detach&&!["dev","prod"].includes(stage))throw new ScriptError("--detach applies only to dev/prod; tests are finite");
+  if(options.cleanImages&&!["test","test-unit","test-e2e"].includes(stage))throw new ScriptError("--clean-images applies only to test, test-unit, and test-e2e",{exitCode:2});
   const runOptions = {
     projectDir,
     debug: Boolean(options.debug),
@@ -24,6 +25,7 @@ export async function handleServiceUp(
     dryRun: Boolean(options.dryRun),
     silenceWarnings: Boolean(options.silenceWarnings),
     full: isFull,
+    cleanImages: Boolean(options.cleanImages),
   };
 
   if (stage === "dev") {

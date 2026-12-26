@@ -141,6 +141,12 @@ export function buildV3Catalog():V3Case[]{
     ["CLN04","teardownCompose with removeImages: local and pruneDanglingLifecycle","Passes --rmi local, runs lifecycle dangling image prune, skips when silent, warns on failure"],
     ["CLN05","buildPruneCommands across prune flag combinations","Produces exact scoped container/network/volume/image/build-cache arguments"],
     ["CLN06","Invalid lifecycle or --lifecycle + --build-cache","Rejects with ScriptError(exitCode: 2)"],
+    ["CLN07","Runners with cleanImages true vs false","Forwards removeImages: local only when cleanImages is true and always sets pruneDanglingLifecycle"],
+    ["CLN08","Signal cleanup via registerActiveCompose","Forwards removeImages and pruneDanglingLifecycle to teardownCompose"],
+    ["CLN09","CLI --clean-images flag validation","Rejects dev/prod with exitCode 2 and accepts test stages"],
+    ["CLN10","down command volume defaults","Defaults removeVolumes to true for test stages and false for dev/prod"],
+    ["CLN11","handlePrune extended flags","Supports --images, --all, --lifecycle, --build-cache, --dry-run and rejects invalid combinations"],
+    ["CLN12","handlePrune output modes","Honors dry-run, silent mode, and logfile mode"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify automatic Docker cleanup and scoped prune",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");

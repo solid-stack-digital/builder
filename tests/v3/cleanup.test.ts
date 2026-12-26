@@ -3,6 +3,14 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import type { spawn } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { runCli } from "../../src/cli.js";
+import { handleMeshDown } from "../../src/commands/mesh/commands/down/handler.js";
+import { handlePrune } from "../../src/commands/prune/handler.js";
+import { handleServiceDown } from "../../src/commands/service/commands/down/handler.js";
+import {
+  registerActiveCompose,
+  resetSignalHandlersForTests,
+} from "../../src/core/composeCleanup.js";
 import { compileServiceComposition } from "../../src/core/composition/compileServiceComposition.js";
 import {
   BUILDER_LIFECYCLE_LABEL,
@@ -14,6 +22,11 @@ import {
   parseBuilderLifecycle,
 } from "../../src/core/dockerPrune.js";
 import { createOutput, runWithOutput } from "../../src/core/output/index.js";
+import { runMeshTestE2e } from "../../src/core/mesh/runners/runMeshTestE2e.js";
+import { runLongLived } from "../../src/core/runners/runLongLived.js";
+import { runTestE2e } from "../../src/core/runners/runTestE2e.js";
+import { runTestUnit } from "../../src/core/runners/runTestUnit.js";
+import * as teardownMod from "../../src/core/teardownCompose.js";
 import { teardownCompose } from "../../src/core/teardownCompose.js";
 import { ScriptError } from "../../src/errors/ScriptError.js";
 import { basicBuild, writeBasic } from "./support/fixtures.js";
@@ -351,5 +364,350 @@ describe("V4.1 Docker cleanup & scoped prune (unit/integration)", () => {
       expect(err).toBeInstanceOf(ScriptError);
       expect((err as ScriptError).exitCode).toBe(2);
     }
+  });
+
+  it("[CLN07] runners forward removeImages: local only when cleanImages is true and always set pruneDanglingLifecycle", async () => {
+    const root = writeBasic();
+
+    const unitCalls: Array<teardownMod.TeardownOptions | undefined> = [];
+    await runTestUnit(
+      { projectDir: root, debug: false, detach: false, cleanImages: false },
+      {
+        checkPorts: async () => {},
+        compose: async () => 0,
+        teardown: async (_y, _r, opts) => {
+          unitCalls.push(opts);
+        },
+      },
+    );
+    expect(unitCalls[0]?.silent).toBe(true);
+    expect(unitCalls[0]?.pruneDanglingLifecycle).toBeUndefined();
+    expect(unitCalls[1]).toEqual({
+      removeVolumes: true,
+      pruneDanglingLifecycle: "test",
+    });
+
+    const unitCleanCalls: Array<teardownMod.TeardownOptions | undefined> = [];
+    const unitExit = await runTestUnit(
+      { projectDir: root, debug: false, detach: false, cleanImages: true },
+      {
+        checkPorts: async () => {},
+        compose: async () => 3,
+        teardown: async (_y, _r, opts) => {
+          unitCleanCalls.push(opts);
+        },
+      },
+    );
+    expect(unitExit).toBe(3);
+    expect(unitCleanCalls[1]).toEqual({
+      removeVolumes: true,
+      removeImages: "local",
+      pruneDanglingLifecycle: "test",
+    });
+
+    const e2eCalls: Array<teardownMod.TeardownOptions | undefined> = [];
+    await runTestE2e(
+      { projectDir: root, debug: false, detach: false, cleanImages: true },
+      {
+        checkPorts: async () => {},
+        teardown: async (_y, _r, opts) => {
+          e2eCalls.push(opts);
+        },
+        finite: {
+          compose: async () => 0,
+          inspectRunnerExit: () => 0,
+        },
+      },
+    );
+    expect(e2eCalls[0]?.silent).toBe(true);
+    expect(e2eCalls[0]?.pruneDanglingLifecycle).toBeUndefined();
+    expect(e2eCalls[1]).toEqual({
+      removeVolumes: true,
+      removeImages: "local",
+      pruneDanglingLifecycle: "test",
+    });
+
+    const meshRoot = writeBasic();
+    fs.writeFileSync(
+      path.join(meshRoot, "mesh.json"),
+      JSON.stringify({
+        name: "v41-mesh",
+        services: {
+          app: { source: "." },
+          tester: { compose: "e2e/compose.yml", service: "runner" },
+        },
+      }),
+    );
+    const meshCalls: Array<teardownMod.TeardownOptions | undefined> = [];
+    await runMeshTestE2e(
+      { projectDir: meshRoot, cleanImages: true },
+      {
+        checkPorts: async () => {},
+        teardown: async (_y, _r, opts) => {
+          meshCalls.push(opts);
+        },
+        finite: {
+          compose: async () => 0,
+          inspectRunnerExit: () => 0,
+        },
+      },
+    );
+    expect(meshCalls[1]).toEqual({
+      removeVolumes: true,
+      removeImages: "local",
+      pruneDanglingLifecycle: "test",
+    });
+
+    const prodCalls: Array<teardownMod.TeardownOptions | undefined> = [];
+    await runLongLived(
+      "prod",
+      root,
+      { projectDir: root, debug: false, detach: false },
+      (validationMode) => compileServiceComposition("prod", root, { validationMode }),
+      "service",
+      {
+        checkPorts: async () => {},
+        compose: async () => 0,
+        teardown: async (_y, _r, opts) => {
+          prodCalls.push(opts);
+        },
+      },
+    );
+    expect(prodCalls[0]).toEqual({
+      removeVolumes: false,
+      pruneDanglingLifecycle: "prod",
+    });
+  });
+
+  it("[CLN08] signal cleanup forwards removeImages and pruneDanglingLifecycle from registerActiveCompose", async () => {
+    resetSignalHandlersForTests();
+    const root = writeBasic();
+    const teardownSpy = vi
+      .spyOn(teardownMod, "teardownCompose")
+      .mockResolvedValue(undefined);
+    const exitSpy = vi
+      .spyOn(process, "exit")
+      .mockImplementation((() => undefined) as never);
+
+    const unregister = registerActiveCompose("services: {}\n", root, {
+      removeVolumes: true,
+      removeImages: "local",
+      pruneDanglingLifecycle: "test",
+    });
+
+    try {
+      process.emit("SIGTERM");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(teardownSpy).toHaveBeenCalledWith("services: {}\n", root, {
+        removeVolumes: true,
+        removeImages: "local",
+        pruneDanglingLifecycle: "test",
+      });
+      expect(exitSpy).toHaveBeenCalled();
+    } finally {
+      unregister();
+      resetSignalHandlersForTests();
+    }
+  });
+
+  it("[CLN09] CLI --clean-images rejects dev/prod with exitCode 2 and accepts test stages", async () => {
+    const root = writeBasic();
+    const meshRoot = writeBasic();
+    fs.writeFileSync(
+      path.join(meshRoot, "mesh.json"),
+      JSON.stringify({
+        name: "v41-mesh-cli",
+        services: {
+          app: { source: "." },
+          tester: { compose: "e2e/compose.yml", service: "runner" },
+        },
+      }),
+    );
+
+    for (const argv of [
+      ["node", "builder", "service", "up", "dev", "-C", root, "--dry-run", "--skip-checks", "--clean-images"],
+      ["node", "builder", "service", "up", "prod", "-C", root, "--dry-run", "--skip-checks", "--clean-images"],
+      ["node", "builder", "mesh", "up", "dev", "-C", meshRoot, "--dry-run", "--skip-checks", "--clean-images"],
+      ["node", "builder", "mesh", "up", "prod", "-C", meshRoot, "--dry-run", "--skip-checks", "--clean-images"],
+    ]) {
+      try {
+        await runCli(argv);
+        expect.unreachable(`expected ScriptError for ${argv.join(" ")}`);
+      } catch (err) {
+        expect(err).toBeInstanceOf(ScriptError);
+        expect((err as ScriptError).exitCode).toBe(2);
+      }
+    }
+
+    await expect(
+      runCli([
+        "node",
+        "builder",
+        "service",
+        "up",
+        "test",
+        "-C",
+        root,
+        "--dry-run",
+        "--skip-checks",
+        "--clean-images",
+      ]),
+    ).resolves.toBeUndefined();
+
+    await expect(
+      runCli([
+        "node",
+        "builder",
+        "mesh",
+        "up",
+        "test",
+        "-C",
+        meshRoot,
+        "--dry-run",
+        "--skip-checks",
+        "--clean-images",
+      ]),
+    ).resolves.toBeUndefined();
+  });
+
+  it("[CLN10] down defaults removeVolumes to true for test stages and false for dev/prod", async () => {
+    const root = writeBasic();
+    const calls: Array<{ stage: string; opts: teardownMod.TeardownOptions | undefined }> = [];
+    const spy = vi
+      .spyOn(teardownMod, "teardownCompose")
+      .mockImplementation(async (_y, _r, opts) => {
+        calls.push({ stage: opts?.projectName ?? "", opts });
+      });
+
+    for (const stage of ["test", "test-unit", "test-e2e"]) {
+      calls.length = 0;
+      await handleServiceDown(stage, { projectDir: root });
+      expect(calls.length).toBeGreaterThan(0);
+      for (const c of calls) {
+        expect(c.opts?.removeVolumes).toBe(true);
+        expect(c.opts?.pruneDanglingLifecycle).toBe("test");
+      }
+    }
+
+    calls.length = 0;
+    await handleServiceDown("dev", { projectDir: root });
+    expect(calls[0]?.opts?.removeVolumes).toBe(false);
+    expect(calls[0]?.opts?.pruneDanglingLifecycle).toBe("dev");
+
+    calls.length = 0;
+    await handleServiceDown("prod", { projectDir: root });
+    expect(calls[0]?.opts?.removeVolumes).toBe(false);
+    expect(calls[0]?.opts?.pruneDanglingLifecycle).toBe("prod");
+
+    calls.length = 0;
+    await handleServiceDown("prod", { projectDir: root, volumes: true });
+    expect(calls[0]?.opts?.removeVolumes).toBe(true);
+
+    const meshRoot = writeBasic();
+    fs.writeFileSync(
+      path.join(meshRoot, "mesh.json"),
+      JSON.stringify({
+        name: "v41-mesh-down",
+        services: {
+          app: { source: "." },
+          tester: { compose: "e2e/compose.yml", service: "runner" },
+        },
+      }),
+    );
+    spy.mockClear();
+    await handleMeshDown("test", { projectDir: meshRoot });
+    expect(spy).toHaveBeenCalled();
+    for (const call of spy.mock.calls) {
+      expect(call[2]?.removeVolumes).toBe(true);
+      expect(call[2]?.pruneDanglingLifecycle).toBe("test");
+    }
+
+    spy.mockClear();
+    await handleMeshDown("dev", { projectDir: meshRoot });
+    expect(spy).toHaveBeenCalled();
+    for (const call of spy.mock.calls) {
+      expect(call[2]?.removeVolumes).toBe(false);
+      expect(call[2]?.pruneDanglingLifecycle).toBe("dev");
+    }
+  });
+
+  it("[CLN11] handlePrune supports --images, --all, --lifecycle, --build-cache, --dry-run, and rejects invalid combos", async () => {
+    const calls: string[][] = [];
+    const spawn = ((_cmd: string, args: string[]) => {
+      calls.push(args);
+      return { status: 0, stdout: "", stderr: "" };
+    }) as unknown as typeof import("node:child_process").spawnSync;
+
+    await handlePrune({ images: true }, spawn);
+    expect(calls.map((a) => a[0])).toEqual(["container", "network", "image"]);
+    expect(calls[2]).toContain("-a");
+
+    calls.length = 0;
+    await handlePrune({ all: true, lifecycle: "test" }, spawn);
+    expect(calls.map((a) => a[0])).toEqual(["container", "network", "volume", "image"]);
+    for (const a of calls) {
+      expect(a).toContain("label=dev.solidstack.builder.lifecycle=test");
+    }
+
+    const root = writeBasic();
+    const out = createOutput({
+      mode: "logfile",
+      dir: path.join(root, "prune-logs"),
+      command: "prune",
+    });
+    try {
+      await runWithOutput(out, async () => {
+        calls.length = 0;
+        await handlePrune({ buildCache: true }, spawn);
+        expect(calls.map((a) => a[0])).toEqual([
+          "container",
+          "network",
+          "image",
+          "builder",
+        ]);
+      });
+    } finally {
+      await out.close();
+    }
+    expect(fs.readFileSync(out.logPath!, "utf8")).toMatch(/host-wide/i);
+
+    await expect(
+      runCli(["node", "builder", "prune", "--lifecycle", "invalid"]),
+    ).rejects.toMatchObject({ exitCode: 2 });
+
+    await expect(
+      runCli(["node", "builder", "prune", "--lifecycle", "test", "--build-cache"]),
+    ).rejects.toMatchObject({ exitCode: 2 });
+  });
+
+  it("[CLN12] handlePrune honors dry-run, silent mode, and logfile mode", async () => {
+    const root = writeBasic();
+    const calls: string[][] = [];
+    const spawn = ((_cmd: string, args: string[]) => {
+      calls.push(args);
+      return { status: 0, stdout: "pruned\n", stderr: "" };
+    }) as unknown as typeof import("node:child_process").spawnSync;
+
+    const silentOut = createOutput({ mode: "silent" });
+    await runWithOutput(silentOut, async () => {
+      await handlePrune({ all: true, buildCache: true, dryRun: true }, spawn);
+    });
+    expect(calls).toEqual([]);
+
+    const logOut = createOutput({
+      mode: "logfile",
+      dir: path.join(root, "prune-log2"),
+      command: "prune",
+    });
+    try {
+      await runWithOutput(logOut, async () => {
+        await handlePrune({ images: true }, spawn);
+      });
+    } finally {
+      await logOut.close();
+    }
+    expect(calls).toHaveLength(3);
+    const logContent = fs.readFileSync(logOut.logPath!, "utf8");
+    expect(logContent).toContain("pruned");
   });
 });

@@ -27,6 +27,10 @@ export const registerUpCommand = (cmd: Command): void => {
       "Run dev with the full effective requisite graph"
     )
     .option(
+      "--clean-images",
+      "Remove locally built test images on teardown (test stages only)"
+    )
+    .option(
       "-C, --project-dir <dir>",
       "Service project directory (defaults to cwd)"
     )
@@ -54,6 +58,7 @@ The test command runs unit tests before E2E.`
           skipChecks: options.skipChecks,
           silenceWarnings: options.silenceWarnings,
           full: Boolean(options.full),
+          cleanImages: Boolean(options.cleanImages),
         });
         if (exitCode !== 0) {
           throw new CommandExitError(exitCode);

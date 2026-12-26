@@ -16,11 +16,13 @@ import { currentOutput } from "../output/index.js";
 export type InspectServiceExit = (yaml:string,projectDir:string,service:string)=>number|undefined;
 export interface UnitRuntimeAdapters { compose?: typeof runCompose; teardown?: typeof teardownCompose; checkPorts?: typeof checkHostPortCollisions; inspectExit?: InspectServiceExit; follow?: FollowCompose }
 /** Isolated unit graph with on-inframode-isolated modules: start detached, wait for main, report main's exit. */
-async function runUnitWithLocalModules(compiled:CompiledComposition,yaml:string,main:string,projectDir:string,compose:typeof runCompose,inspectExit:InspectServiceExit,follow:FollowCompose):Promise<number> {
-  const started=await compose(["up","--build","--detach",...compiled.runtimeServiceNames],yaml,projectDir,{removeVolumes:true,timeoutMs:120_000});
-  if(started!==0){try{await compose(["logs","--no-color"],yaml,projectDir,{removeVolumes:true});}catch(error){currentOutput().warn("Could not collect startup logs",error);}return started;}
+async function runUnitWithLocalModules(compiled:CompiledComposition,yaml:string,main:string,projectDir:string,compose:typeof runCompose,inspectExit:InspectServiceExit,follow:FollowCompose,cleanImages?:boolean):Promise<number> {
+  const removeImages=cleanImages?("local" as const):undefined;
+  const composeOpts={removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test" as const};
+  const started=await compose(["up","--build","--detach",...compiled.runtimeServiceNames],yaml,projectDir,{...composeOpts,timeoutMs:120_000});
+  if(started!==0){try{await compose(["logs","--no-color"],yaml,projectDir,composeOpts);}catch(error){currentOutput().warn("Could not collect startup logs",error);}return started;}
   const follower=follow(["logs","--follow","--no-color",main],yaml,projectDir);
-  const waited=await compose(["wait",main],yaml,projectDir,{removeVolumes:true});
+  const waited=await compose(["wait",main],yaml,projectDir,composeOpts);
   const status=inspectExit(yaml,projectDir,main)??(waited===0?1:waited);
   await finishFollow(follower);
   return status;
@@ -35,8 +37,9 @@ export async function runTestUnit(options:RunOptions,adapters:UnitRuntimeAdapter
   persistHostPortAllocations(options.projectDir,compiled.allocations);
   writeRunState(options.projectDir,{projectName:compiled.projectName,stage:"test-unit",configStage:"test",workflow:"test",composition:"service",projectDir:options.projectDir,runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:[],allocatedEndpointKeys:[...compiled.allocations.keys()]});
   const compose=adapters.compose??runCompose;
+  const removeImages=options.cleanImages?("local" as const):undefined;
   const execute=compiled.runtimeServiceNames.length===1
-    ?()=>compose(["up","--build","--abort-on-container-exit","--exit-code-from",main,main],yaml,options.projectDir,{removeVolumes:true})
-    :()=>runUnitWithLocalModules(compiled,yaml,main,options.projectDir,compose,adapters.inspectExit??inspectRunnerExit,followerFor(adapters));
-  return runWithCleanup(execute,async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true});removeHostPortAllocations(options.projectDir,[...compiled.allocations.keys()]);clearRunState(options.projectDir);});
+    ?()=>compose(["up","--build","--abort-on-container-exit","--exit-code-from",main,main],yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"})
+    :()=>runUnitWithLocalModules(compiled,yaml,main,options.projectDir,compose,adapters.inspectExit??inspectRunnerExit,followerFor(adapters),options.cleanImages);
+  return runWithCleanup(execute,async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"});removeHostPortAllocations(options.projectDir,[...compiled.allocations.keys()]);clearRunState(options.projectDir);});
 }

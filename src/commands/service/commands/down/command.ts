@@ -10,7 +10,7 @@ export const registerDownCommand = (cmd: Command): void => {
     )
     .option(
       "-v, --volumes",
-      "Remove named volumes declared in the volumes section"
+      "Remove named volumes declared in the volumes section (test stages always remove ephemeral test volumes)"
     )
     .option(
       "-C, --project-dir <dir>",

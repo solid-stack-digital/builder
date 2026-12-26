@@ -2,7 +2,7 @@ import pc from "picocolors";
 import { compileEnvironment } from "../../../../core/compileEnvironment.js";
 import { teardownCompose } from "../../../../core/teardownCompose.js";
 import { ScriptError } from "../../../../errors/ScriptError.js";
-import type { Environment, ServiceDownOptions } from "../../../../types/index.js";
+import type { BuilderLifecycle, Environment, ServiceDownOptions } from "../../../../types/index.js";
 import { resolveProjectDir } from "../../../../utils/paths.js";
 import { redactYamlSecrets } from "../../../../utils/redactSecrets.js";
 import {
@@ -60,11 +60,15 @@ export async function handleServiceDown(
     : projectNamesForServiceStage(projectDir, stage);
   const uniqueProjects = Array.from(new Set(candidateProjects));
 
+  const isTestStage = stage === "test" || stage === "test-unit" || stage === "test-e2e";
+  const lifecycle: BuilderLifecycle = isTestStage ? "test" : stage === "prod" ? "prod" : "dev";
+
   for (const proj of uniqueProjects) {
     await teardownCompose("", projectDir, {
       projectName: proj,
       ...(runState?.projectName === proj && runState.anonymousVolumeServices ? {anonymousVolumeServices: runState.anonymousVolumeServices} : {}),
-      removeVolumes: Boolean(options.volumes),
+      removeVolumes: isTestStage ? true : Boolean(options.volumes),
+      pruneDanglingLifecycle: lifecycle,
     });
   }
 
