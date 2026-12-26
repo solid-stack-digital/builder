@@ -1,12 +1,15 @@
 import type { ChildProcess } from "node:child_process";
 import os from "node:os";
-import { teardownCompose } from "./teardownCompose.js";
+import type { BuilderLifecycle } from "../types/index.js";
+import { teardownCompose, type TeardownImageRemoval } from "./teardownCompose.js";
 import { currentOutput } from "./output/index.js";
 
 interface ActiveComposeEntry {
   yamlConfig: string;
   projectDir: string;
   removeVolumes?: boolean | undefined;
+  removeImages?: TeardownImageRemoval | undefined;
+  pruneDanglingLifecycle?: BuilderLifecycle | undefined;
 }
 
 const activeComposeSet = new Set<ActiveComposeEntry>();
@@ -33,12 +36,18 @@ export function setTearingDown(tearingDown: boolean): void {
 export function registerActiveCompose(
   yamlConfig: string,
   projectDir: string,
-  options: { removeVolumes?: boolean } = {}
+  options: {
+    removeVolumes?: boolean;
+    removeImages?: TeardownImageRemoval;
+    pruneDanglingLifecycle?: BuilderLifecycle;
+  } = {}
 ): () => void {
   const entry: ActiveComposeEntry = {
     yamlConfig,
     projectDir,
     removeVolumes: options.removeVolumes,
+    removeImages: options.removeImages,
+    pruneDanglingLifecycle: options.pruneDanglingLifecycle,
   };
   activeComposeSet.add(entry);
 
@@ -132,6 +141,10 @@ function ensureSignalHandlers(): void {
         try {
           await teardownCompose(item.yamlConfig, item.projectDir, {
             removeVolumes: item.removeVolumes ?? false,
+            ...(item.removeImages ? { removeImages: item.removeImages } : {}),
+            ...(item.pruneDanglingLifecycle
+              ? { pruneDanglingLifecycle: item.pruneDanglingLifecycle }
+              : {}),
           });
           activeComposeSet.delete(item);
         } catch (error) {

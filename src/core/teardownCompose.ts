@@ -1,18 +1,22 @@
-import { parse } from "yaml";
-import { anonymousVolumeServices } from "./composition/composeVolumes.js";
 import { spawn } from "node:child_process";
 import { ScriptError } from "../errors/ScriptError.js";
+import type { BuilderLifecycle } from "../types/index.js";
 import { resolveProjectDir } from "../utils/paths.js";
 import { setTearingDown } from "./composeCleanup.js";
+import { buildDanglingImagePruneArgs } from "./dockerPrune.js";
 import { currentOutput } from "./output/index.js";
 
+export type TeardownImageRemoval = "local";
+
 export interface TeardownOptions {
-  removeVolumes?: boolean;
-  anonymousVolumeServices?: string[];
-  projectName?: string;
-  silent?: boolean;
+  readonly removeVolumes?: boolean;
+  readonly removeImages?: TeardownImageRemoval;
+  readonly pruneDanglingLifecycle?: BuilderLifecycle;
+  readonly anonymousVolumeServices?: readonly string[];
+  readonly projectName?: string;
+  readonly silent?: boolean;
   /** Internal process boundary for deterministic tests. */
-  spawnProcess?: typeof spawn;
+  readonly spawnProcess?: typeof spawn;
 }
 
 function runSpawn(
@@ -92,13 +96,23 @@ export async function teardownCompose(
     const inputData = options.projectName ? undefined : yamlConfig;
 
     if (!removeVolumes) {
-      const services = yamlConfig.trim() ? anonymousVolumeServices(parse(yamlConfig)?.services ?? {}) : options.anonymousVolumeServices ?? [];
-      if (services.length) await runSpawn("docker", [...baseArgs, "rm", "-s", "-f", "-v", ...services], absProjectDir, inputData, true, 15_000, options.spawnProcess);
+      await runSpawn(
+        "docker",
+        [...baseArgs, "rm", "-s", "-f", "-v"],
+        absProjectDir,
+        inputData,
+        true,
+        15_000,
+        options.spawnProcess,
+      );
     }
 
     const downArgs = [...baseArgs, "down"];
     if (removeVolumes) {
       downArgs.push("-v");
+    }
+    if (options.removeImages === "local") {
+      downArgs.push("--rmi", "local");
     }
     downArgs.push("--remove-orphans");
 
@@ -132,6 +146,25 @@ export async function teardownCompose(
         `Failed to tear down Compose project in ${absProjectDir} after two attempts: ${detail}`,
         result.error ? { cause: result.error } : undefined,
       );
+    }
+
+    if (options.pruneDanglingLifecycle && !silent) {
+      const pruneResult = await runSpawn(
+        "docker",
+        [...buildDanglingImagePruneArgs(options.pruneDanglingLifecycle)],
+        absProjectDir,
+        undefined,
+        true,
+        30_000,
+        options.spawnProcess,
+      );
+      if (pruneResult.error || pruneResult.status !== 0) {
+        const detail =
+          pruneResult.error?.message ?? `exit code ${pruneResult.status ?? "unknown"}`;
+        currentOutput().warn(
+          `Best-effort dangling image prune failed for lifecycle ${options.pruneDanglingLifecycle}: ${detail}`,
+        );
+      }
     }
   } finally {
     setTearingDown(false);

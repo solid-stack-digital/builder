@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse } from "yaml";
 import { ConfigError } from "../../errors/ConfigError.js";
-import type { Environment, TesterService } from "../../types/index.js";
+import type { BuilderLifecycle, Environment, TesterService } from "../../types/index.js";
 import { deriveProjectName } from "../../utils/projectName.js";
 import { getDockerComposeTemplate } from "../templates.js";
 import { assertDotenvDoesNotDefineKeys, assertNoBuilderOwnedEnvKeys, EXEC_MODE_KEY, INFRA_MODE_KEY, PORT_KEY } from "../config/builderEnvironment.js";
@@ -35,6 +35,16 @@ import { assertMainDockerfileContract } from "../checkers/checkDockerfileContrac
 
 export interface GraphCompileInput { stage: Environment; composition: "service"|"mesh"; projectDir: string; name: string; instances: Map<string,EffectiveBuildConfig>; mesh?: EffectiveMeshConfig; full?: boolean; validationMode?: boolean; interpolate?: ComposeInterpolator }
 export const BUILDER_OWNER_LABEL="dev.solidstack.builder.owned";
+export const BUILDER_LIFECYCLE_LABEL="dev.solidstack.builder.lifecycle";
+export function stageToLifecycle(stage:Environment):BuilderLifecycle {
+  switch(stage){
+    case "dev":return "dev";
+    case "prod":return "prod";
+    case "test":
+    case "e2e":return "test";
+    default:{const exhaustive:never=stage;return exhaustive;}
+  }
+}
 const unique = (array: string[]): string[] => [...new Set(array)];
 const copyOrigin = (origin: Origin, root: string|undefined): Origin => root ? {...origin,meshRoot:root} : origin;
 function makeGraph(input: GraphCompileInput): EffectiveGraph {
@@ -55,7 +65,22 @@ function mergeDocument(target:ComposeDocument, fragment:ComposeDocument, origin:
   for(const section of ["services","volumes","networks","configs","secrets"] as const){const values=fragment[section];if(!values)continue;const output=(target[section]??={}) as Record<string,unknown>;for(const [key,value] of Object.entries(values)){if(key in output)throw new ConfigError({sourceFile:origin.sourceFile,configPath:`${origin.configPath}.${section}.${key}`,stage,composition:origin.scope==="mesh"?"mesh":"service",reason:"Generated Compose identity collision"});output[key]=value;}}
 }
 function withBuilderNetwork(service:ComposeService):void{if(service.network_mode!==undefined)return;service.networks={...normalizeNetworks(service.networks),builder:null};}
-function markOwned(value:Record<string,unknown>):void {const current=value.labels;const labels=Array.isArray(current)?Object.fromEntries(current.filter((item):item is string=>typeof item==="string").map(item=>{const index=item.indexOf("=");return index<0?[item,""]:[item.slice(0,index),item.slice(index+1)];})):current&&typeof current==="object"?{...current as Record<string,unknown>}:{ };labels[BUILDER_OWNER_LABEL]="true";value.labels=labels;}
+function markOwned(value:Record<string,unknown>,lifecycle:BuilderLifecycle):void {
+  const current=value.labels;
+  const labels=Array.isArray(current)?Object.fromEntries(current.filter((item):item is string=>typeof item==="string").map(item=>{const index=item.indexOf("=");return index<0?[item,""]:[item.slice(0,index),item.slice(index+1)];})):current&&typeof current==="object"?{...current as Record<string,unknown>}:{};
+  labels[BUILDER_OWNER_LABEL]="true";
+  labels[BUILDER_LIFECYCLE_LABEL]=lifecycle;
+  value.labels=labels;
+}
+function markBuildOwned(service:ComposeService,lifecycle:BuilderLifecycle):void {
+  if(typeof service.build==="string"){
+    service.build={context:service.build,labels:{[BUILDER_OWNER_LABEL]:"true",[BUILDER_LIFECYCLE_LABEL]:lifecycle}};
+    return;
+  }
+  if(service.build&&typeof service.build==="object"&&!Array.isArray(service.build)){
+    markOwned(service.build as Record<string,unknown>,lifecycle);
+  }
+}
 function selectedOverride(build:EffectiveBuildConfig,name:string):{path:string;origin:Origin}|undefined {
   let result:{path:string;origin:Origin}|undefined;
   for(const layer of build.layers){const patch=layer.services[name];const value=patch?.["override-compose"];if(typeof value==="string"){const base=layer.origin.configPath.endsWith(`.${name}`)?layer.origin.configPath:`${layer.origin.configPath}.${name}`;result={path:value,origin:{...layer.origin,configPath:`${base}.override-compose`}};}}
@@ -210,7 +235,8 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
   let testerServiceName:string|undefined,testerServiceNames:string[]=[];
   if(profile.attachTester){const built=compileTester({tester,origin:testerOrigin,serviceOrigin,envOrigins:testerEnvOrigins,graph,endpoints,stage:input.stage,composition:input.composition,projectDir:input.projectDir,allocator,validationOnly:false});mergeDocument(compose,built.document,testerOrigin,input.stage);testerServiceName=built.runner;testerServiceNames=built.serviceNames;const runner=compose.services[built.runner]!;for(const [id,node] of graph.nodes){const target=node.kind==="main"?mainServiceNames.get(id)!:modules.get(id)!.representative;addComposeCondition(runner,target,graph.lifecycle.get(id)==="prerequisite"?"service_completed_successfully":"service_healthy");}}
   assertComposeLifecycleAcyclic(compose.services,{sourceFile:input.mesh?.sourceFile??input.instances.get("")!.sourceFile,stage:input.stage,composition:input.composition});allocator.assertUnique();
-  for(const service of Object.values(compose.services))markOwned(service);
-  for(const section of ["networks","volumes"] as const)for(const resource of Object.values(compose[section]??{}))if(resource&&typeof resource==="object"&&!Array.isArray(resource)&&!(resource as {external?:unknown}).external)markOwned(resource as Record<string,unknown>);
+  const lifecycle=stageToLifecycle(input.stage);
+  for(const service of Object.values(compose.services)){markOwned(service,lifecycle);markBuildOwned(service,lifecycle);}
+  for(const section of ["networks","volumes"] as const)for(const resource of Object.values(compose[section]??{}))if(resource&&typeof resource==="object"&&!Array.isArray(resource)&&!(resource as {external?:unknown}).external)markOwned(resource as Record<string,unknown>,lifecycle);
   return {compose,projectName,graph,mainServiceNames,mainBuilds,modules,endpoints,runtimeServiceNames:unique(runtimeServiceNames),testerServiceNames,...(testerServiceName?{testerServiceName}:{}),allocations,deferredHealthChecks};
 }

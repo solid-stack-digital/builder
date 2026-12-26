@@ -1,12 +1,16 @@
 import { spawn } from "node:child_process";
 import os from "node:os";
 import { ScriptError } from "../errors/ScriptError.js";
+import type { BuilderLifecycle } from "../types/index.js";
 import { resolveProjectDir } from "../utils/paths.js";
 import { registerActiveCompose, setActiveChild } from "./composeCleanup.js";
 import { currentOutput } from "./output/index.js";
+import type { TeardownImageRemoval } from "./teardownCompose.js";
 
 export interface RunComposeOptions {
   removeVolumes?: boolean;
+  removeImages?: TeardownImageRemoval;
+  pruneDanglingLifecycle?: BuilderLifecycle;
   timeoutMs?: number;
   /** Internal process boundary for deterministic workflow tests. */
   spawnProcess?: typeof spawn;
@@ -21,6 +25,10 @@ export async function runCompose(
   const absProjectDir = resolveProjectDir(projectDir);
   const unregister = registerActiveCompose(yamlConfig, absProjectDir, {
     removeVolumes: options.removeVolumes ?? false,
+    ...(options.removeImages ? { removeImages: options.removeImages } : {}),
+    ...(options.pruneDanglingLifecycle
+      ? { pruneDanglingLifecycle: options.pruneDanglingLifecycle }
+      : {}),
   });
 
   const out = currentOutput();

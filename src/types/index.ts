@@ -1,4 +1,6 @@
 export type Environment = "dev" | "test" | "prod" | "e2e";
+export const BUILDER_LIFECYCLES = ["dev", "prod", "test"] as const;
+export type BuilderLifecycle = (typeof BUILDER_LIFECYCLES)[number];
 export type ExecutionMode = "dev" | "test" | "prod";
 export type InfraMode = "isolated" | "integrated";
 export const SERVICE_STAGES = ["dev", "prod", "test", "test-unit", "test-e2e"] as const;
@@ -26,7 +28,7 @@ export interface BuildJson {
   services: Record<string, MainService | TesterService | OrdinaryService> & { main: MainService; tester: TesterService };
   dev?: IsolatableBuildStage; prod?: BuildStage; test?: IsolatableBuildStage; e2e?: BuildStage;
 }
-export interface ServiceUpOptions { projectDir?: string; debug?: boolean; detach?: boolean; dryRun?: boolean; skipChecks?: boolean; silenceWarnings?: boolean; full?: boolean }
+export interface ServiceUpOptions { projectDir?: string; debug?: boolean; detach?: boolean; dryRun?: boolean; skipChecks?: boolean; silenceWarnings?: boolean; full?: boolean; cleanImages?: boolean }
 export interface ServiceDownOptions { projectDir?: string; volumes?: boolean; debug?: boolean }
 export const isMainEntry = (name: string): name is "main" => name === "main";
 export const isTesterEntry = (name: string): name is "tester" => name === "tester";

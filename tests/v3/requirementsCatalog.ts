@@ -134,6 +134,14 @@ export function buildV3Catalog():V3Case[]{
     ["EXP15","--out pointing to source Dockerfile (or symlink) with export header","Export refuses to overwrite source Dockerfile"],
     ["EXP16","Real Docker build of exported Dockerfile with << shift, chained global ARGs, quoted COPY --from","Docker build succeeds"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify Dockerfile export",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["CLN01","Compile dev, prod, test, e2e compositions with shorthand and object builds plus external resources","Owned and lifecycle labels appear on services, build.labels, and non-external resources"],
+    ["CLN02","Compile prod composition and run export dockerfile","build.labels does not pollute mainBuilds.buildKeys and export succeeds"],
+    ["CLN03","teardownCompose with removeVolumes: false","Runs rm -s -f -v across all project services before down --remove-orphans"],
+    ["CLN04","teardownCompose with removeImages: local and pruneDanglingLifecycle","Passes --rmi local, runs lifecycle dangling image prune, skips when silent, warns on failure"],
+    ["CLN05","buildPruneCommands across prune flag combinations","Produces exact scoped container/network/volume/image/build-cache arguments"],
+    ["CLN06","Invalid lifecycle or --lifecycle + --build-cache","Rejects with ScriptError(exitCode: 2)"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify automatic Docker cleanup and scoped prune",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
   for(const line of mapping.split("\n")){
