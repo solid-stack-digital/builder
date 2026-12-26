@@ -1,6 +1,7 @@
 import http.server
 import json
 import os
+import signal
 import urllib.request
 from pathlib import Path
 
@@ -41,5 +42,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(payload)
     def log_message(self, *_args):
         pass
+
+def _stop(_signum: int, _frame: object) -> None:
+    os._exit(0)
+
+
+signal.signal(signal.SIGTERM, _stop)
+signal.signal(signal.SIGINT, _stop)
 
 http.server.ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
