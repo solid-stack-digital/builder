@@ -14,12 +14,12 @@ export function checkInfra(projectDir: string = process.cwd(),adapters:InfraChec
   const absProjectDir = resolveProjectDir(projectDir);
   const buildJson = getBuildJson(absProjectDir);
 
-  (adapters.dockerfile??checkDockerfile)(buildJson, absProjectDir);
-  (adapters.dockerfileContract??checkDockerfileContract)(buildJson, absProjectDir);
   const variants = resolveRequestedVariant(buildJson, options.variant, "all-or-one", {
     sourceFile: path.join(absProjectDir, "build.json"),
     command: "builder check",
   });
+  (adapters.dockerfile??checkDockerfile)(buildJson, absProjectDir);
+  (adapters.dockerfileContract??checkDockerfileContract)(buildJson, absProjectDir);
   for (const variant of variants) {
     checkAllEffectiveServiceStages(absProjectDir, variant);
   }

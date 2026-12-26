@@ -3,11 +3,11 @@ import path from "node:path";
 import { canonicalPath } from "../../utils/paths.js";
 import { parseVolume, namespaceVolume, isHostFilesystemRoot } from "./composeVolumes.js";
 import { ConfigError } from "../../errors/ConfigError.js";
-import { normalizeComposeBuildArgs, normalizeComposeEnvironment } from "./composeEnvironment.js";
+import { extractComposeBuildArgs, normalizeComposeEnvironment } from "./composeEnvironment.js";
 import { namespaceResourceDefinition } from "./namespaceResourceDefinition.js";
 import { validateComposeResourceReferences } from "./validateComposeResourceReferences.js";
 import type { ComposeDocument, ComposeService } from "./types.js";
-export interface PreparedMainOverride {main:ComposeService;resources:Pick<ComposeDocument,"volumes"|"networks"|"configs"|"secrets">;}
+export interface PreparedMainOverride {main:ComposeService;resources:Pick<ComposeDocument,"volumes"|"networks"|"configs"|"secrets">;valuelessArgKeys:readonly string[];}
 export interface MainOverrideValidationContext {
   allocator?: GeneratedComposeNameAllocator;
   resourceNamespace?: string;
@@ -63,6 +63,7 @@ export function validateAndPrepareMainOverride(document:ComposeDocument,context:
   }
  }
 
+ let valuelessArgKeys: readonly string[] = [];
  if (typeof main.build === "string") {
   fail("services.main.build", "override cannot replace Builder-owned main build context; use object-form build.args for build arguments", main.build);
  }
@@ -81,7 +82,11 @@ export function validateAndPrepareMainOverride(document:ComposeDocument,context:
     fail("services.main.build.context", "override cannot change main build context", build.context);
    }
   }
-  if (build.args !== undefined) build.args=normalizeComposeBuildArgs(build.args,"services.main.build.args",context.file);
+  if (build.args !== undefined) {
+   const extracted = extractComposeBuildArgs(build.args, "services.main.build.args", context.file);
+   build.args = extracted.args;
+   valuelessArgKeys = extracted.valuelessKeys;
+  }
  }
  const env=normalizeComposeEnvironment(main.environment,"services.main.environment");for(const k of ["EXEC_MODE","INFRA_MODE"])if(k in env)fail(`services.main.environment.${k}`,"override cannot set Builder-owned environment");main.environment=env;
  const allocator=context.allocator??new GeneratedComposeNameAllocator();
@@ -106,5 +111,5 @@ export function validateAndPrepareMainOverride(document:ComposeDocument,context:
   else if (value && typeof value === "object") (main as any)[kind] = Object.fromEntries(Object.entries(value).map(([name, definition]) => [names.get(name) ?? name, definition]));
  }
 
- return {main,resources};
+ return {main,resources,valuelessArgKeys};
 }

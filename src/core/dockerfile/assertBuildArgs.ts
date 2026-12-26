@@ -76,16 +76,20 @@ export function collectTargetClosureArgNames(input: {
   };
   const parsed = parseOrFail();
 
-  const rootStage = input.target !== undefined
-    ? findStage(parsed, input.target)
-    : parsed.stages[parsed.stages.length - 1];
-  if (!rootStage) {
-    fail(input.target !== undefined ? `Dockerfile target "${input.target}" not found` : "Dockerfile has no FROM stage");
-  }
+  const resolveRootStage = (): DockerStage => {
+    const found = input.target !== undefined
+      ? findStage(parsed, input.target)
+      : parsed.stages[parsed.stages.length - 1];
+    if (!found) {
+      return fail(input.target !== undefined ? `Dockerfile target "${input.target}" not found` : "Dockerfile has no FROM stage");
+    }
+    return found;
+  };
+  const rootStage = resolveRootStage();
 
   const closureOrFail = () => {
     try {
-      return stageClosure(parsed, rootStage!, input.args);
+      return stageClosure(parsed, rootStage, input.args);
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }
@@ -139,7 +143,7 @@ export function collectTargetClosureArgNames(input: {
     }
   }
 
-  const effectiveTargetName = input.target ?? rootStage!.name ?? String(rootStage!.index);
+  const effectiveTargetName = input.target ?? rootStage.name ?? String(rootStage.index);
   return { parsed, closure, closureArgNames, globalFromVarNames, effectiveTargetName };
 }
 

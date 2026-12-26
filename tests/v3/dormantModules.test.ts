@@ -262,6 +262,16 @@ describe("V5 dormant modules graph semantics", () => {
       const backupRep = e2e.modules.get(nodeId("api", "backup"))!.representative;
       const runnerDeps = (e2e.compose.services[e2e.testerServiceName!]?.depends_on ?? {}) as Record<string, { condition: string }>;
       expect(runnerDeps[backupRep]?.condition).toBe("service_completed_successfully");
+
+      fs.writeFileSync(path.join(root, "mesh.json"), JSON.stringify({
+        name: "mesh",
+        services: {
+          api: { source: "./api" },
+          tester: { compose: "tester.yml", service: "tester", requisites: { "api.source.backup": "prerequisite" } },
+        },
+        e2e: { services: { tester: { requisites: { "api.source.ghost": false } } } },
+      }));
+      expect(() => compileMeshComposition("e2e", root, { validationMode: true })).toThrow(/Unknown requisite target/);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

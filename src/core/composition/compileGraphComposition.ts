@@ -18,7 +18,7 @@ import type { EffectiveBuildConfig, EffectiveGraph, EffectiveMain, EffectiveMesh
 import { displayNode, nodeId } from "../config/types.js";
 import { assertComposeLifecycleAcyclic } from "./assertComposeLifecycleAcyclic.js";
 import { addComposeCondition } from "./composeDependsOn.js";
-import { normalizeComposeBuildArgs, normalizeComposeEnvironment } from "./composeEnvironment.js";
+import { extractComposeBuildArgs, normalizeComposeEnvironment } from "./composeEnvironment.js";
 import { normalizeNetworks } from "./composeNetworks.js";
 import { rebaseAppOverridePaths, rebaseComposePaths } from "./composePaths.js";
 import { collectComposeServiceEnvEntries, extractLocalComposeBuild } from "./extractLocalBuild.js";
@@ -95,7 +95,8 @@ function makeGraph(input: GraphCompileInput, includeTester: boolean): EffectiveG
   const tester=input.mesh?.tester??input.instances.get("")?.services.tester as TesterService;
   const testerOrigin:Origin=input.mesh?{sourceFile:input.mesh.sourceFile,configPath:"services.tester",projectDir:input.projectDir,scope:"mesh",layer:"base"}:{sourceFile:input.instances.get("")!.sourceFile,configPath:"services.tester",projectDir:input.projectDir,scope:"build",layer:"base"};
   const testerRequisiteOrigins=input.mesh?input.mesh.testerRequisiteOrigins:input.instances.get("")?.requisiteOrigins.get("tester");
-  const declared=buildDeclaredGraph({nodes,roots,tester,testerOrigin,...(testerRequisiteOrigins?{testerRequisiteOrigins}:{}),stage:input.stage,composition:input.composition});
+  const deletedTesterRequisites=input.mesh?.deletedTesterRequisites;
+  const declared=buildDeclaredGraph({nodes,roots,tester,testerOrigin,...(testerRequisiteOrigins?{testerRequisiteOrigins}:{}),...(deletedTesterRequisites?{deletedTesterRequisites}:{}),stage:input.stage,composition:input.composition});
   const infraMode=input.rootService!==undefined?"integrated":executionProfile(input.stage,input.composition,input.full).infraMode;
   return selectReachableGraph(declared,{infraMode,stage:input.stage,includeTester});
 }
@@ -163,10 +164,11 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
   const mainServiceNames=new Map<NodeId,string>(),modules=new Map<NodeId,MaterializedModule>(),runtimeServiceNames:string[]=[],deferredHealthChecks:DeferredHealthCheck[]=[];
   const mainOverrideEnv=new Map<NodeId,Record<string,string|null>>();
   const mainOverrideBuildArgs=new Map<NodeId,Record<string,string>>();
+  const mainOverrideValuelessArgs=new Map<NodeId,readonly string[]>();
   const mainLocations=new Map<NodeId,{contextDir:string;dockerfile:string}>();
   const serviceBuilds=new Map<NodeId,ExportableBuild>();
-  const serviceEnvEntries=new Map<NodeId,EnvArgCollisionEntry[]>();
-  const serviceBuildInfo=new Map<NodeId,{serviceName:string;rawBuild:ExportableBuild;rawFile:string}>();
+  const serviceEnvEntries=new Map<string,EnvArgCollisionEntry[]>();
+  const serviceBuildInfo=new Map<string,{nodeId:NodeId;isRepresentative:boolean;serviceName:string;rawBuild:ExportableBuild;rawFile:string}>();
   for(const [id,node] of [...graph.nodes].sort(([a],[b])=>a.localeCompare(b))){
     if(node.kind==="main"){
       const dockerfilePath=resolveApplicationDockerfile(node.projectDir,"Dockerfile",input.stage);
@@ -179,7 +181,11 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
       const selected=selectedOverride(input.instances.get(node.meshRoot??"")!,"main");
       if(selected){const file=resolveInsideProject(selected.origin.projectDir,selected.path,{sourceFile:selected.origin.sourceFile,configPath:selected.origin.configPath,stage:input.stage});const raw=loadComposeDocument(file,{sourceFile:selected.origin.sourceFile,configPath:selected.origin.configPath,stage:input.stage,composition:input.composition});const rebased=rebaseAppOverridePaths(raw,selected.origin.projectDir,input.projectDir);const prepared=validateAndPrepareMainOverride(rebased,{file,stage:input.stage,expectedBuildContext:String(build.context),buildContextBaseDir:input.projectDir,allocator,resourceNamespace:node.meshRoot??"main"});validateMaterializedComposeFiles(raw,file,input.stage,{baseDir:selected.origin.projectDir,composition:input.composition});for(const section of ["volumes","networks","configs","secrets"] as const)if(prepared.resources[section])mergeDocument(compose,{services:{},[section]:prepared.resources[section]} as ComposeDocument,selected.origin,input.stage);
         mainOverrideEnv.set(id,normalizeComposeEnvironment(prepared.main.environment,`${selected.origin.configPath}.services.main.environment`));
-        if(prepared.main.build&&typeof prepared.main.build==="object"&&Object.hasOwn(prepared.main.build,"args"))mainOverrideBuildArgs.set(id,normalizeComposeBuildArgs((prepared.main.build as Record<string,unknown>).args,"services.main.build.args",file));
+        if(prepared.main.build&&typeof prepared.main.build==="object"&&Object.hasOwn(prepared.main.build,"args")){
+          const extracted=extractComposeBuildArgs((prepared.main.build as Record<string,unknown>).args,"services.main.build.args",file);
+          mainOverrideBuildArgs.set(id,extracted.args);
+          if(prepared.valuelessArgKeys.length>0)mainOverrideValuelessArgs.set(id,prepared.valuelessArgKeys);
+        }
         const overlay={...prepared.main};delete overlay.environment;delete overlay.build;
         Object.assign(service,mergeMainOverride(service,overlay));
       }
@@ -209,18 +215,19 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
       const repName=named.serviceNameMap.get(representative)!;
       const module:MaterializedModule={nodeId:id,sourceFile:file,document:named.document,serviceNameMap:named.serviceNameMap,representative:repName,serviceNames:Object.keys(named.document.services),endpointOwnerMap};
       modules.set(id,module);mergeDocument(compose,named.document,node.origin,input.stage);runtimeServiceNames.push(...module.serviceNames);
-      const rawRep=raw.services?.[representative];
-      if(rawRep){
-        const localBuild=extractLocalComposeBuild(rawRep,path.dirname(file),`services.${representative}`,file);
-        if(localBuild){
-          serviceBuildInfo.set(id,{serviceName:repName,rawBuild:localBuild,rawFile:file});
-          const entries:EnvArgCollisionEntry[]=collectComposeServiceEnvEntries(rawRep,file,representative);
-          for(const key of Object.keys(def.env)){
-            const leaf=node.envOrigins.get(key)??{...node.origin,configPath:`${node.origin.configPath}.env.${key}`};
-            entries.push({key,sourceFile:leaf.sourceFile,configPath:leaf.configPath});
-          }
-          serviceEnvEntries.set(id,entries);
-        }
+      const declEnvEntries:EnvArgCollisionEntry[]=[];
+      for(const key of Object.keys(def.env)){
+        const leaf=node.envOrigins.get(key)??{...node.origin,configPath:`${node.origin.configPath}.env.${key}`};
+        declEnvEntries.push({key,sourceFile:leaf.sourceFile,configPath:leaf.configPath});
+      }
+      for(const [localName,rawSvc] of Object.entries(raw.services??{})){
+        const localBuild=extractLocalComposeBuild(rawSvc,path.dirname(file),`services.${localName}`,file);
+        if(!localBuild)continue;
+        const mappedServiceName=named.serviceNameMap.get(localName);
+        if(!mappedServiceName)continue;
+        const key=`${id}\0${localName}`;
+        serviceBuildInfo.set(key,{nodeId:id,isRepresentative:localName===representative,serviceName:mappedServiceName,rawBuild:localBuild,rawFile:file});
+        serviceEnvEntries.set(key,[...collectComposeServiceEnvEntries(rawSvc,file,localName),...declEnvEntries]);
       }
     }
   }
@@ -240,7 +247,7 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
   let serviceOrigin:Origin={...testerOrigin,configPath:`${testerOrigin.configPath}.service`};
   const testerEnvOrigins=new Map<string,Origin>();
   for(const layer of testerLayers){const entry=layer.entry as Record<string,unknown>|undefined;if(!entry)continue;if(entry.service!==undefined)serviceOrigin={...layer.origin,configPath:`${layer.origin.configPath}.service`};for(const key of Object.keys((entry.env as Record<string,unknown>)??{}))testerEnvOrigins.set(key,{...layer.origin,configPath:`${layer.origin.configPath}.env.${key}`});}
-  const testerMetadata=profile.attachTester?compileTester({tester,origin:testerOrigin,serviceOrigin,envOrigins:testerEnvOrigins,graph,endpoints,stage:input.stage,composition:input.composition,projectDir:input.projectDir,allocator,validationOnly:true,...(input.interpolate?{interpolate:input.interpolate}:{})}):undefined;
+  const testerMetadata=profile.attachTester?compileTester({tester,origin:testerOrigin,serviceOrigin,envOrigins:testerEnvOrigins,graph,endpoints,stage:input.stage,composition:input.composition,projectDir:input.projectDir,allocator,validationOnly:true,skipEnvCollisionCheck:true}):undefined;
   const allocations=allocateHostPorts(input.projectDir,input.stage,intents.map(item=>({logicalPath:item.logicalPath,requested:item.requestedPort})),Boolean(input.validationMode),{sourceFile:input.mesh?.sourceFile??input.instances.get("")!.sourceFile,composition:input.composition});
   for(const item of intents){const record=endpoints.get(item.nodeId)![item.endpoint]!;record.publicPort=allocations.get(item.logicalPath)!;const owner=graph.nodes.get(item.nodeId)!.kind==="main"?mainServiceNames.get(item.nodeId)!:modules.get(item.nodeId)!.endpointOwnerMap.get(item.endpoint)!;addPort(compose.services[owner]!,record);}
   const pendingInterpolation:Record<string,Record<string,string>>={};
@@ -312,40 +319,46 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
     }
     assertNoEnvArgCollisions({dockerfile:info.dockerfile,target:profile.mainTarget,args:info.unescapedArgs,envEntries,stage:input.stage,composition:input.composition});
     const buildObj=compose.services[info.serviceName]!.build as Record<string,unknown>;
-    mainBuilds.set(id,{contextDir:info.contextDir,dockerfile:info.dockerfile,target:profile.mainTarget,args:info.unescapedArgs,referenceArgKeys:info.referenceArgKeys,buildKeys:Object.keys(buildObj),valuelessArgKeys:[]});
+    const meshArgsKeys=new Set(Object.keys((node.declaration as EffectiveMain).buildArgs).filter(key=>node.buildArgsOrigins.get(key)?.scope==="mesh"));
+    const valuelessArgKeys=(mainOverrideValuelessArgs.get(id)??[]).filter(key=>!meshArgsKeys.has(key));
+    mainBuilds.set(id,{contextDir:info.contextDir,dockerfile:info.dockerfile,target:profile.mainTarget,args:info.unescapedArgs,referenceArgKeys:info.referenceArgKeys,buildKeys:Object.keys(buildObj),valuelessArgKeys});
   }
   const pendingServiceInterpolation:Record<string,Record<string,string>>={};
-  const pendingServiceUnescaped=new Map<NodeId,Record<string,string>>();
-  for(const [id,info] of [...serviceBuildInfo].sort(([a],[b])=>a.localeCompare(b))){
+  const pendingServiceUnescaped=new Map<string,Record<string,string>>();
+  const pendingServiceCollisionArgs=new Map<string,Record<string,string>>();
+  for(const [key,info] of [...serviceBuildInfo].sort(([a],[b])=>a.localeCompare(b))){
     const unescaped:Record<string,string>={};
     for(const [k,v] of Object.entries(info.rawBuild.args)){
       if(needsInterpolation(v)){(pendingServiceInterpolation[info.serviceName]??={})[k]=v;}
       else{unescaped[k]=v.replace(/\$\$/g,"$");}
     }
-    pendingServiceUnescaped.set(id,unescaped);
+    pendingServiceUnescaped.set(key,unescaped);
+    pendingServiceCollisionArgs.set(key,{...unescaped});
   }
   if(Object.keys(pendingServiceInterpolation).length>0&&(input.interpolate||!input.validationMode)){
     const interpolated=(input.interpolate??composeInterpolator)(input.projectDir,pendingServiceInterpolation as BuildArgsByService);
-    for(const [id,info] of serviceBuildInfo){
+    for(const [key,info] of serviceBuildInfo){
       const resolved=interpolated[info.serviceName];
       if(!resolved)continue;
-      const unescaped=pendingServiceUnescaped.get(id)!;
-      for(const [k,v] of Object.entries(resolved))unescaped[k]=v;
+      const unescaped=pendingServiceUnescaped.get(key)!;
+      const collision=pendingServiceCollisionArgs.get(key)!;
+      for(const [k,v] of Object.entries(resolved)){unescaped[k]=v;collision[k]=v;}
     }
   }else if(Object.keys(pendingServiceInterpolation).length>0){
-    for(const [id,info] of serviceBuildInfo){
+    for(const [key,info] of serviceBuildInfo){
       const pending=pendingServiceInterpolation[info.serviceName];
       if(!pending)continue;
-      const unescaped=pendingServiceUnescaped.get(id)!;
+      const unescaped=pendingServiceUnescaped.get(key)!;
       for(const [k,v] of Object.entries(pending))unescaped[k]=v;
     }
   }
-  for(const [id,info] of [...serviceBuildInfo].sort(([a],[b])=>a.localeCompare(b))){
-    const args=pendingServiceUnescaped.get(id)!;
+  for(const [key,info] of [...serviceBuildInfo].sort(([a],[b])=>a.localeCompare(b))){
+    const args=pendingServiceUnescaped.get(key)!;
+    const collisionArgs=pendingServiceCollisionArgs.get(key)!;
     const exportBuild:ExportableBuild={...info.rawBuild,args};
-    serviceBuilds.set(id,exportBuild);
+    if(info.isRepresentative)serviceBuilds.set(info.nodeId,exportBuild);
     if(fs.existsSync(exportBuild.dockerfile)){
-      assertNoEnvArgCollisions({dockerfile:exportBuild.dockerfile,target:exportBuild.target,args:exportBuild.args,envEntries:serviceEnvEntries.get(id)??[],stage:input.stage,composition:input.composition});
+      assertNoEnvArgCollisions({dockerfile:exportBuild.dockerfile,target:exportBuild.target,args:collisionArgs,envEntries:serviceEnvEntries.get(key)??[],stage:input.stage,composition:input.composition});
     }
   }
   for(const edge of graph.edges){if(edge.kind==="requirement")continue;const consumer=graph.nodes.get(edge.consumer)!,target=graph.nodes.get(edge.target)!;const targetName=target.kind==="main"?mainServiceNames.get(edge.target)!:modules.get(edge.target)!.representative;const memberNames=consumer.kind==="main"?[mainServiceNames.get(edge.consumer)!]:modules.get(edge.consumer)!.serviceNames;for(const name of memberNames)addComposeCondition(compose.services[name]!,targetName,edge.kind==="dependency"?"service_healthy":"service_completed_successfully");}

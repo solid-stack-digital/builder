@@ -12,6 +12,7 @@ export function resolveMeshStage(mesh: MeshConfig, stage: MeshConfigStage, sourc
   const baseSources = Object.keys(mesh.services).filter(name => name !== "tester").sort();
   const testerLayers: EffectiveMeshConfig["testerLayers"] = [];
   const testerRequisiteOrigins = new Map<string, Origin>();
+  const deletedTesterRequisites: Array<{ readonly target: string; readonly origin: Origin }> = [];
   let tester = structuredClone(mesh.services.tester) as TesterService;
   for (const key of Object.keys(tester.requisites ?? {})) {
     testerRequisiteOrigins.set(key, originFor(sourceFile, `services.tester.requisites.${key}`, "base"));
@@ -38,6 +39,10 @@ export function resolveMeshStage(mesh: MeshConfig, stage: MeshConfigStage, sourc
           if (kind === false) {
             delete mergedRequisites[key];
             testerRequisiteOrigins.delete(key);
+            deletedTesterRequisites.push({
+              target: key,
+              origin: originFor(sourceFile, `${layer}.services.tester.requisites.${key}`, layer),
+            });
           } else {
             mergedRequisites[key] = kind;
             testerRequisiteOrigins.set(key, originFor(sourceFile, `${layer}.services.tester.requisites.${key}`, layer));
@@ -69,5 +74,16 @@ export function resolveMeshStage(mesh: MeshConfig, stage: MeshConfigStage, sourc
     sources[name] = entry;
   }
   tester.requisites ??= {};
-  return { name: mesh.name, services: sources, tester, testerRequisiteOrigins, testerLayers, sourceFile, projectDir: path.dirname(sourceFile), baseSources, raw: mesh };
+  return {
+    name: mesh.name,
+    services: sources,
+    tester,
+    testerRequisiteOrigins,
+    ...(deletedTesterRequisites.length > 0 ? { deletedTesterRequisites } : {}),
+    testerLayers,
+    sourceFile,
+    projectDir: path.dirname(sourceFile),
+    baseSources,
+    raw: mesh,
+  };
 }

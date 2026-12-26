@@ -15,7 +15,7 @@ Origin: `feature-requests/0004-complete-recipe-parity-and-variants.md`. Where th
    - `builder service export dockerfile <stage> [--service <name>] [--variant <name>] --out <path> [--json] [--full] [-C <dir>]`
    - `builder mesh export dockerfile <source> <stage> [--service <name>] --out <path> [--json] [-C <dir>]`
    - `builder mesh export dockerfile tester <stage> --out <path> [--json] [-C <dir>]`
-   - `--service` defaults to `main` (unchanged from 4.0.0). When `<source>` is `tester`, `--service` is rejected (exit code 2).
+   - `--service` defaults to `main` (unchanged from 4.0.0). When `<source>` is `tester`, `--service` is rejected (exit code 2). When `<source>` is not `tester`, `--service tester` is rejected (exit code 2); use `builder mesh export dockerfile tester <stage>`.
    - `--full` remains valid only with service `dev` (else exit code 2).
    - `--silent` and `--logfile` remain rejected on export commands (exit code 2).
    - Zero CLI overrides (`--build-arg`, `--cmd`, `--env` are never accepted).
@@ -24,7 +24,7 @@ Origin: `feature-requests/0004-complete-recipe-parity-and-variants.md`. Where th
    - Selects the module's representative Compose service (`service` field, or primary endpoint owner when `service` is omitted; `tester.service` for `tester`).
    - Captures `ExportableBuild` (`contextDir`, `dockerfile`, optional `target`, `args`, `referenceArgKeys`, `buildKeys`) **before** 4.1.0 `markBuildOwned` stamps Builder image labels.
    - Interpolates `${VAR}` in ordinary/`tester` Compose `build.args` through `docker compose config` with `--project-directory <projectDir>` (matching `runCompose`), failing fast on unresolved variables.
-   - **Valueless `args` guard:** Rejects list-form valueless entries (`args: ["FOO"]`) and map-form `null`/`undefined` entries (`args: { FOO: null }`) on export rather than silently baking `ARG FOO=""`, because Docker Compose reads those from the host environment.
+   - **Valueless `args` guard:** Rejects list-form valueless entries (`args: ["FOO"]`) and map-form `null`/`undefined` entries (`args: { FOO: null }`) on export across `main`'s `override-compose`, ordinary modules, and `tester` rather than silently baking `ARG FOO=""`, because Docker Compose reads those from the host environment.
    - **Targetless Dockerfiles:** When `build.target` is omitted, `renderExport` targets the final stage of the Dockerfile and appends no `FROM <target>`.
    - **Non-`main` `ARG` checks:** Ordinary modules and `tester` do not receive `EXEC_MODE` or `INFRA_MODE`, so their export validation checks closure `ARG` completeness without requiring mode `ARG`s.
    - **`.dockerignore` discovery:** Check `${build.dockerfile}.dockerignore` first, then `<context>/.dockerignore` (preserving `<context>/Dockerfile.dockerignore` when Dockerfile is `<context>/Dockerfile`).
@@ -32,6 +32,7 @@ Origin: `feature-requests/0004-complete-recipe-parity-and-variants.md`. Where th
 5. `--json` output:
    - Suppresses the normal `builder v5.0.0` stdout banner and human `context:` / `dockerfile:` lines, emitting a single JSON object to stdout:
      `{"context":"<rel-to-projectDir>","dockerfile":"<resolved-out>","dockerignore":<string|null>,"stage":"<stage>","service":"<service>","variant":<string|null>}`
+   - For `builder mesh export dockerfile <source> <stage> --json`, `variant` reports the mesh source's selected `variant` consistently for `main`, materialized ordinary services, and dormant ordinary services.
 
 **2. First-class stage-aware `variants` in `build.json` and `variant` in `mesh.json`**
 6. `build.json` accepts an optional top-level `variants` map:

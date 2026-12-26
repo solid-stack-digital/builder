@@ -138,7 +138,9 @@ describe("V5 real-Docker acceptance tests", () => {
     const meshProject = deriveProjectName(meshName, "e2e");
     try {
       const serverPy = [
-        "import http.server, os",
+        "import http.server, os, signal",
+        "signal.signal(signal.SIGTERM, lambda *_: os._exit(0))",
+        "signal.signal(signal.SIGINT, lambda *_: os._exit(0))",
         "class H(http.server.BaseHTTPRequestHandler):",
         "    def do_GET(self):",
         "        self.send_response(200)",

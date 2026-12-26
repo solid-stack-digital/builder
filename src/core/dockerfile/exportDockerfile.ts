@@ -221,11 +221,12 @@ function resolveExportBuild(
         command: `builder service export dockerfile ${request.stage}`,
       });
       const service = request.service ?? "main";
+      const effectiveInterpolate = interpolate ?? composeInterpolator;
       compiled = compileServiceComposition(request.stage, projectDir, {
         full: request.full,
         ...(variant !== undefined ? { variant } : {}),
         validationMode: true,
-        ...(interpolate ? { interpolate } : {}),
+        interpolate: effectiveInterpolate,
       });
       if (service === "main") {
         const build = compiled.mainBuilds.get(nodeId(undefined, "main"));
@@ -274,20 +275,27 @@ function resolveExportBuild(
       if (request.source === "tester" && request.service !== undefined) {
         throw new ScriptError('Cannot combine mesh source "tester" with --service', { exitCode: 2 });
       }
+      if (request.source !== "tester" && request.service === "tester") {
+        throw new ScriptError(
+          'Use "builder mesh export dockerfile tester <stage>" to export the mesh tester; source testers are not part of mesh composition',
+          { exitCode: 2 },
+        );
+      }
+      const effectiveInterpolate = interpolate ?? composeInterpolator;
       compiled = compileMeshComposition(request.stage, projectDir, {
         validationMode: true,
-        ...(interpolate ? { interpolate } : {}),
+        interpolate: effectiveInterpolate,
       });
+      const meshFile = path.join(projectDir, "mesh.json");
+      const resolvedMesh = resolveMeshStage(getMeshJson(projectDir), request.stage, meshFile);
       if (request.source === "tester") {
         if (compiled.testerBuild) {
           return {
-            build: interpolateExportArgs(compiled.testerBuild, projectDir, "tester", interpolate),
+            build: interpolateExportArgs(compiled.testerBuild, projectDir, "tester", effectiveInterpolate),
             service: "tester",
             variant: undefined,
           };
         }
-        const meshFile = path.join(projectDir, "mesh.json");
-        const resolvedMesh = resolveMeshStage(getMeshJson(projectDir), request.stage, meshFile);
         const origin: Origin = {
           sourceFile: meshFile,
           configPath: "services.tester",
@@ -296,11 +304,13 @@ function resolveExportBuild(
           layer: "base",
         };
         return {
-          build: resolveDeclaredTesterBuild(resolvedMesh.tester, origin, request.stage, "mesh", projectDir, interpolate),
+          build: resolveDeclaredTesterBuild(resolvedMesh.tester, origin, request.stage, "mesh", projectDir, effectiveInterpolate),
           service: "tester",
           variant: undefined,
         };
       }
+      const sourceEntry = resolvedMesh.services[request.source];
+      const sourceVariant = sourceEntry?.variant;
       const service = request.service ?? "main";
       const mainBuild = compiled.mainBuilds.get(nodeId(request.source, "main"));
       if (!mainBuild) {
@@ -316,19 +326,16 @@ function resolveExportBuild(
         );
       }
       if (service === "main") {
-        return { build: mainBuild, service, variant: undefined };
+        return { build: mainBuild, service, variant: sourceVariant };
       }
       const materialized = compiled.serviceBuilds.get(nodeId(request.source, service));
       if (materialized) {
         return {
-          build: interpolateExportArgs(materialized, projectDir, service, interpolate),
+          build: interpolateExportArgs(materialized, projectDir, service, effectiveInterpolate),
           service,
-          variant: undefined,
+          variant: sourceVariant,
         };
       }
-      const meshFile = path.join(projectDir, "mesh.json");
-      const resolvedMesh = resolveMeshStage(getMeshJson(projectDir), request.stage, meshFile);
-      const sourceEntry = resolvedMesh.services[request.source];
       if (!sourceEntry) {
         throw new ScriptError(`Unknown mesh source "${request.source}"`);
       }
@@ -337,11 +344,14 @@ function resolveExportBuild(
         throw new ScriptError(`Unknown mesh source "${request.source}"`);
       }
       applyMeshExtends(resolvedMesh, loaded, request.stage);
-      const extended = loaded.get(request.source)!;
+      const extended = loaded.get(request.source);
+      if (!extended) {
+        throw new ScriptError(`Unknown mesh source "${request.source}"`);
+      }
       return {
-        build: resolveDormantOrdinaryBuild(extended, service, request.stage, "mesh", projectDir, interpolate),
+        build: resolveDormantOrdinaryBuild(extended, service, request.stage, "mesh", projectDir, effectiveInterpolate),
         service,
-        variant: sourceEntry.variant,
+        variant: sourceVariant,
       };
     }
     default: {

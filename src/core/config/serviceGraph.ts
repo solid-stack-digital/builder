@@ -24,20 +24,17 @@ export function buildDeclaredGraph(input: EffectiveComposition): DeclaredGraph {
   }
   edges.sort((a,b) => `${a.consumer}:${a.target}:${a.kind}`.localeCompare(`${b.consumer}:${b.target}:${b.kind}`));
 
-  const testerEdges: Edge[] = [];
-  for (const [key, kind] of Object.entries(input.tester.requisites ?? {})) {
-    const origin = input.testerRequisiteOrigins?.get(key) ?? {
-      ...input.testerOrigin,
-      configPath: `${input.testerOrigin.configPath}.requisites.${key}`,
-    };
+  const validateTesterTarget = (key: string, origin: Origin): NodeId => {
     let target: NodeId;
     if (input.composition === "mesh") {
       const match = MESH_TESTER_TARGET_PATTERN.exec(key);
       if (!match) {
         return fail(origin, input.stage, "mesh tester requisite target must match <source>.source.<ordinary>", key);
       }
-      const meshRoot = match[1]!;
-      const ordinary = match[2]!;
+      const [, meshRoot, ordinary] = match;
+      if (!meshRoot || !ordinary) {
+        return fail(origin, input.stage, "mesh tester requisite target must match <source>.source.<ordinary>", key);
+      }
       if (ordinary === "main" || ordinary === "tester") {
         fail(origin, input.stage, `${ordinary} cannot be a mesh tester requisite target`, key);
       }
@@ -47,6 +44,20 @@ export function buildDeclaredGraph(input: EffectiveComposition): DeclaredGraph {
       target = nodeId(undefined, key);
     }
     if (!input.nodes.has(target)) fail(origin, input.stage, "Unknown requisite target", key);
+    return target;
+  };
+
+  for (const deleted of input.deletedTesterRequisites ?? []) {
+    validateTesterTarget(deleted.target, deleted.origin);
+  }
+
+  const testerEdges: Edge[] = [];
+  for (const [key, kind] of Object.entries(input.tester.requisites ?? {})) {
+    const origin = input.testerRequisiteOrigins?.get(key) ?? {
+      ...input.testerOrigin,
+      configPath: `${input.testerOrigin.configPath}.requisites.${key}`,
+    };
+    const target = validateTesterTarget(key, origin);
     testerEdges.push({ consumer: TESTER_NODE_ID, target, kind: kind as RequisiteKind, origin });
   }
   testerEdges.sort((a,b) => `${a.consumer}:${a.target}:${a.kind}`.localeCompare(`${b.consumer}:${b.target}:${b.kind}`));

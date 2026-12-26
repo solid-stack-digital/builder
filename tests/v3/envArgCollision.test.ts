@@ -130,6 +130,43 @@ describe("V5 runtime env vs Dockerfile ARG collision checks", () => {
       });
       expect(() => compileServiceComposition("e2e", root, { validationMode: true }))
         .toThrow(/TESTER_ARG.*collides with Dockerfile ARG/);
+
+      // Multi-service ordinary module: helper container env collides with helper Dockerfile ARG.
+      const multiOrd = basicBuild();
+      multiOrd.services.worker = { compose: "worker.yml", service: "worker" } as OrdinaryService;
+      multiOrd.services.main.requisites = { worker: "requirement" };
+      writeProject(root, multiOrd, BASE_MAIN_DF, {
+        "worker.yml": stringify({
+          services: {
+            worker: { image: "alpine" },
+            sidecar: {
+              build: { context: ".", dockerfile: "Dockerfile.sidecar" },
+              environment: { SIDECAR_ARG: "oops" },
+            },
+          },
+        }),
+        "Dockerfile.sidecar": "FROM alpine\nARG SIDECAR_ARG=default\nCMD [\"echo\", \"ok\"]\n",
+      });
+      expect(() => compileServiceComposition("prod", root, { validationMode: true }))
+        .toThrow(/SIDECAR_ARG.*collides with Dockerfile ARG/);
+
+      // Multi-service tester: helper container env collides with helper Dockerfile ARG.
+      const multiTester = basicBuild();
+      multiTester.services.tester = { compose: "tester.yml", service: "runner" };
+      writeProject(root, multiTester, BASE_MAIN_DF, {
+        "tester.yml": stringify({
+          services: {
+            runner: { image: "alpine" },
+            helper: {
+              build: { context: ".", dockerfile: "Dockerfile.helper" },
+              environment: { HELPER_ARG: "oops" },
+            },
+          },
+        }),
+        "Dockerfile.helper": "FROM alpine\nARG HELPER_ARG=default\nCMD [\"echo\", \"ok\"]\n",
+      });
+      expect(() => compileServiceComposition("e2e", root, { validationMode: true }))
+        .toThrow(/HELPER_ARG.*collides with Dockerfile ARG/);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
