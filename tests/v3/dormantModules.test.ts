@@ -1,9 +1,16 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { stringify } from "yaml";
 import type { BuildJson, OrdinaryService, RequisiteKind } from "../../src/types/index.js";
 import { resolveBuildStage } from "../../src/core/config/resolveBuildStage.js";
 import { buildDeclaredGraph, selectReachableGraph } from "../../src/core/config/serviceGraph.js";
 import { nodeId, type EffectiveComposition, type GraphNode, type NodeId } from "../../src/core/config/types.js";
+import { compileServiceComposition } from "../../src/core/composition/compileServiceComposition.js";
+import { compileMeshComposition } from "../../src/core/mesh/compileMeshComposition.js";
+import { checkInfra } from "../../src/core/checkers/checkInfra.js";
+import { checkMeshServices } from "../../src/core/mesh/checkers/checkMeshServices.js";
 import { basicBuild } from "./support/fixtures.js";
 
 const sourceFile = path.resolve(".builder/test-tmp/dormant/build.json");
@@ -184,5 +191,138 @@ describe("V5 dormant modules graph semantics", () => {
         composition: "mesh",
       }),
     ).toThrow(/Unknown requisite target/);
+  });
+
+  const MAIN_DF = "FROM alpine AS base\nARG EXEC_MODE\nARG INFRA_MODE\nFROM base AS dev\nHEALTHCHECK CMD true\nCMD [\"echo\", \"dev\"]\nFROM base AS test\nCMD [\"echo\", \"test\"]\nFROM base AS prod\nHEALTHCHECK CMD true\nCMD [\"echo\", \"prod\"]\n";
+
+  it("[DRM06] compileServiceComposition wires tester.requisites with exact edge semantics in e2e", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "builder-v5-drm06-"));
+    try {
+      const build = basicBuild();
+      build.services.prep = { compose: "prep.yml", service: "prep" } as OrdinaryService;
+      build.services.helper = { compose: "helper.yml", service: "helper", endpoints: { http: { service: "helper", port: 8080, primary: true } } } as OrdinaryService;
+      build.services.svc = { compose: "svc.yml", service: "svc" } as OrdinaryService;
+      build.services.tester = { compose: "tester.yml", service: "tester", requisites: { prep: "prerequisite", helper: "requirement", svc: "dependency" }, env: { HELPER_HOST: "${helper.endpoints.http.network_host}" } };
+      fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+      fs.writeFileSync(path.join(root, "Dockerfile"), MAIN_DF);
+      fs.writeFileSync(path.join(root, "tester.yml"), stringify({ services: { tester: { image: "alpine" } } }));
+      fs.writeFileSync(path.join(root, "prep.yml"), stringify({ services: { prep: { image: "alpine" } } }));
+      fs.writeFileSync(path.join(root, "helper.yml"), stringify({ services: { helper: { image: "alpine" } } }));
+      fs.writeFileSync(path.join(root, "svc.yml"), stringify({ services: { svc: { image: "alpine", healthcheck: { test: ["CMD", "true"] } } } }));
+
+      const prod = compileServiceComposition("prod", root, { validationMode: true });
+      expect(prod.modules.size).toBe(0);
+
+      const e2e = compileServiceComposition("e2e", root, { validationMode: true });
+      const runnerDeps = (e2e.compose.services[e2e.testerServiceName!]?.depends_on ?? {}) as Record<string, { condition: string }>;
+      const prepName = e2e.modules.get(nodeId(undefined, "prep"))!.representative;
+      const helperName = e2e.modules.get(nodeId(undefined, "helper"))!.representative;
+      const svcName = e2e.modules.get(nodeId(undefined, "svc"))!.representative;
+      expect(runnerDeps[prepName]?.condition).toBe("service_completed_successfully");
+      expect(runnerDeps[svcName]?.condition).toBe("service_healthy");
+      expect(runnerDeps[helperName]).toBeUndefined();
+
+      build.services.main.env = { BAD: "${helper.endpoints.http.network_host}" };
+      fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+      expect(() => compileServiceComposition("e2e", root, { validationMode: true }))
+        .toThrow(/outside effective requisite closure/);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[DRM07] compileMeshComposition wires mesh tester.requisites in e2e and omits them in dev/prod", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "builder-v5-drm07-"));
+    try {
+      const apiDir = path.join(root, "api");
+      fs.mkdirSync(apiDir, { recursive: true });
+      const apiBuild = basicBuild();
+      apiBuild.name = "api";
+      apiBuild.services.backup = { compose: "backup.yml", service: "backup" } as OrdinaryService;
+      fs.writeFileSync(path.join(apiDir, "build.json"), JSON.stringify(apiBuild));
+      fs.writeFileSync(path.join(apiDir, "Dockerfile"), MAIN_DF);
+      fs.writeFileSync(path.join(apiDir, "tester.yml"), stringify({ services: { tester: { image: "alpine" } } }));
+      fs.writeFileSync(path.join(apiDir, "backup.yml"), stringify({ services: { backup: { image: "alpine" } } }));
+      fs.writeFileSync(path.join(root, "tester.yml"), stringify({ services: { tester: { image: "alpine" } } }));
+      fs.writeFileSync(path.join(root, "mesh.json"), JSON.stringify({
+        name: "mesh",
+        services: {
+          api: { source: "./api" },
+          tester: { compose: "tester.yml", service: "tester", requisites: { "api.source.backup": "prerequisite" } },
+        },
+      }));
+
+      const prod = compileMeshComposition("prod", root, { validationMode: true });
+      expect(prod.modules.has(nodeId("api", "backup"))).toBe(false);
+
+      const e2e = compileMeshComposition("e2e", root, { validationMode: true });
+      const backupRep = e2e.modules.get(nodeId("api", "backup"))!.representative;
+      const runnerDeps = (e2e.compose.services[e2e.testerServiceName!]?.depends_on ?? {}) as Record<string, { condition: string }>;
+      expect(runnerDeps[backupRep]?.condition).toBe("service_completed_successfully");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[DRM08] compileServiceComposition supports rootService for service run", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "builder-v5-drm08-"));
+    try {
+      const build = basicBuild();
+      build.name = "svc";
+      build.services.db = { compose: "db.yml", service: "db" } as OrdinaryService;
+      build.services.migrate = { compose: "migrate.yml", service: "migrate", requisites: { db: "dependency" } } as OrdinaryService;
+      fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+      fs.writeFileSync(path.join(root, "Dockerfile"), MAIN_DF);
+      fs.writeFileSync(path.join(root, "db.yml"), stringify({ services: { db: { image: "alpine", healthcheck: { test: ["CMD", "true"] } } } }));
+      fs.writeFileSync(path.join(root, "migrate.yml"), stringify({ services: { migrate: { image: "alpine" } } }));
+
+      const compiled = compileServiceComposition("prod", root, { rootService: "migrate", validationMode: true });
+      expect(compiled.projectName).toBe("svc-run-migrate-prod");
+      expect(compiled.modules.has(nodeId(undefined, "migrate"))).toBe(true);
+      expect(compiled.modules.has(nodeId(undefined, "db"))).toBe(true);
+      expect(compiled.mainServiceNames.size).toBe(0);
+
+      expect(() => compileServiceComposition("prod", root, { rootService: "main", validationMode: true })).toThrow(/cannot target "main"/);
+      expect(() => compileServiceComposition("prod", root, { rootService: "tester", validationMode: true })).toThrow(/cannot target "tester"/);
+      expect(() => compileServiceComposition("prod", root, { rootService: "missing", validationMode: true })).toThrow(/Unknown ordinary service/);
+
+      fs.writeFileSync(path.join(root, "migrate.yml"), stringify({ services: { migrate: { image: "alpine", restart: "always" } } }));
+      expect(() => compileServiceComposition("prod", root, { rootService: "migrate", validationMode: true })).toThrow(/restart/i);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[DRM09] checkInfra and checkMesh validate dormant modules while stage compilation keeps V3 reachability", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "builder-v5-drm09-"));
+    try {
+      const build = basicBuild();
+      build.services.dormant = { compose: "missing.yml", service: "dormant" } as OrdinaryService;
+      fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+      fs.writeFileSync(path.join(root, "Dockerfile"), MAIN_DF);
+      fs.writeFileSync(path.join(root, "tester.yml"), stringify({ services: { tester: { image: "alpine" } } }));
+
+      expect(() => compileServiceComposition("prod", root, { validationMode: true })).not.toThrow();
+      expect(() => checkInfra(root, { dockerfile: () => {}, dockerfileContract: () => {} })).toThrow(/missing\.yml|ENOENT|does not exist/i);
+
+      const meshDir = path.join(root, "mesh");
+      fs.mkdirSync(meshDir, { recursive: true });
+      fs.writeFileSync(path.join(meshDir, "tester.yml"), stringify({ services: { tester: { image: "alpine" } } }));
+      const mesh = {
+        name: "m",
+        services: { api: { source: ".." }, tester: { compose: "tester.yml", service: "tester" } },
+      };
+      // Copy into mesh subdir so source path stays inside mesh root.
+      const subApi = path.join(meshDir, "api");
+      fs.mkdirSync(subApi, { recursive: true });
+      fs.writeFileSync(path.join(subApi, "build.json"), JSON.stringify(build));
+      fs.writeFileSync(path.join(subApi, "Dockerfile"), MAIN_DF);
+      fs.writeFileSync(path.join(subApi, "tester.yml"), stringify({ services: { tester: { image: "alpine" } } }));
+      mesh.services.api.source = "./api";
+      fs.writeFileSync(path.join(meshDir, "mesh.json"), JSON.stringify(mesh));
+      expect(() => checkMeshServices(mesh, meshDir, () => {})).toThrow(/missing\.yml|ENOENT|does not exist/i);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

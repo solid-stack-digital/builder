@@ -169,7 +169,31 @@ export function buildV3Catalog():V3Case[]{
     ["DRM03","selectReachableGraph detects conflicts and cycles involving tester.requisites","Throws ConfigError across combined graph"],
     ["DRM04","selectReachableGraph supports ordinary module as sole root","Omits main unless referenced and forbids main as prerequisite"],
     ["DRM05","mesh tester.requisites resolves <source>.source.<ordinary>","Fails on missing ordinary service and omits when includeTester is false"],
+    ["DRM06","compileServiceComposition wires tester.requisites with exact edge semantics in e2e","main cannot reference testerOnly; dev and prod omit them"],
+    ["DRM07","compileMeshComposition wires mesh tester.requisites in e2e","dev and prod omit mesh testerOnly modules"],
+    ["DRM08","compileServiceComposition supports rootService for service run","Isolates root projectName and rejects restart policy, main, tester, unknown"],
+    ["DRM09","checkInfra and checkMesh validate dormant modules while stage compilation keeps V3 reachability","Dormant Compose defects fail check without materializing in prod"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5 dormant modules graph semantics",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["COL01","main build.json env colliding with Dockerfile ARG in target closure","ConfigError names key, env origin, and target"],
+    ["COL02",".env.<stage> and override environment colliding with closure ARG; unrelated stage ARG ignored","Strictly closure-scoped collision check"],
+    ["COL03","mesh.json extends.main.env or extends.<ordinary>.env colliding with closure ARG","ConfigError points to mesh.json"],
+    ["COL04","Ordinary module and tester runtime env colliding with local Dockerfile ARG; image/remote skipped","Checks build.json env, environment, and env_file"],
+    ["COL05","Predefined, platform, and Builder-injected PORT on main exempt","No false collision error"],
+    ["COL06","Dockerfile ARG + ENV without user runtime env passes","EXEC_MODE/INFRA_MODE ENV still rejected"],
+    ["COL07","Global ARG used in closure FROM collides; unreferenced global ARG does not","Matches globalFromVarNames"],
+    ["COL08","Dormant local-build ordinary module env/ARG collision caught by validateDormantServiceModules","Fails checkInfra"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify v5 runtime env vs Dockerfile ARG collision checks",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["EXP17","exportDockerfile exports reachable and dormant ordinary modules including targetless Dockerfiles","Bakes ARG defaults without appending FROM when targetless"],
+    ["EXP18","exportDockerfile exports service tester, mesh tester, and dormant mesh ordinary module","Resolves representative build cleanly"],
+    ["EXP19","exportDockerfile exports multi-variant service independently and rejects missing variant","Outputs differ by variant buildArgs"],
+    ["EXP20","Ordinary/tester Compose build.args interpolates ${VAR} and rejects valueless entries","Writes nothing on valueless list/map arg"],
+    ["EXP21","exportDockerfile rejects image-only, unknown service, unsupported build key, unresolved ARG","Ignores Builder build.labels"],
+    ["EXP22",".dockerignore lookup prefers ${dockerfile}.dockerignore over <context>/.dockerignore","Removes stale generated .dockerignore when absent"],
+    ["EXP23","Non-main export does not require ARG EXEC_MODE or INFRA_MODE","Succeeds with only module ARGs"],
+    ["EXP24","exportDockerfile returns { dockerfile, context, dockerignore, stage, service, variant }","Includes accurate metadata"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify v5 generalized Dockerfile export",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
   for(const line of mapping.split("\n")){

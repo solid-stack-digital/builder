@@ -1,25 +1,29 @@
+import fs from "node:fs";
 import path from "node:path";
 import { ConfigError } from "../../errors/ConfigError.js";
-import type { TesterService } from "../../types/index.js";
+import type { Environment, TesterService } from "../../types/index.js";
 import { assertDotenvDoesNotDefineKeys, assertNoBuilderOwnedEnvKeys } from "../config/builderEnvironment.js";
 import { resolveInsideProject } from "../config/pathSafety.js";
 import { interpolateBuilderReferences } from "../config/references.js";
 import type { EffectiveGraph, NodeId, Origin, ResolvedEndpoint } from "../config/types.js";
+import { assertNoEnvArgCollisions, type EnvArgCollisionEntry } from "../dockerfile/assertBuildArgs.js";
 import { assertComposeLifecycleAcyclic } from "./assertComposeLifecycleAcyclic.js";
 import { normalizeComposeEnvironment } from "./composeEnvironment.js";
 import { normalizeNetworks } from "./composeNetworks.js";
 import { rebaseComposePaths } from "./composePaths.js";
+import { collectComposeServiceEnvEntries, extractLocalComposeBuild } from "./extractLocalBuild.js";
 import { GeneratedComposeNameAllocator } from "./generatedNames.js";
+import { composeInterpolator, needsInterpolation, type BuildArgsByService, type ComposeInterpolator } from "./interpolateBuildArgs.js";
 import { loadComposeDocument } from "./loadCompose.js";
 import { namespaceDependencyCompose } from "./namespaceDependencyCompose.js";
-import type { ComposeDocument } from "./types.js";
+import type { ComposeDocument, ExportableBuild } from "./types.js";
 import { validateMaterializedComposeBuildInputs } from "./validateMaterializedComposeBuildInputs.js";
 import { validateMaterializedComposeFiles } from "./validateMaterializedComposeFiles.js";
 import { validateComposeResourceReferences } from "./validateComposeResourceReferences.js";
 import { readDotenvValues } from "./dotenv.js";
 import { parseVolume, isHostFilesystemRoot } from "./composeVolumes.js";
-export interface TesterCompileInput { tester:TesterService; origin:Origin; serviceOrigin?:Origin; envOrigins?:Map<string,Origin>; graph:EffectiveGraph; endpoints:Map<NodeId,Record<string,ResolvedEndpoint>>; stage:string; composition:"service"|"mesh"; projectDir:string; allocator:GeneratedComposeNameAllocator; validationOnly:boolean }
-export interface TesterCompileResult { document:ComposeDocument; runner:string; serviceNames:string[] }
+export interface TesterCompileInput { tester:TesterService; origin:Origin; serviceOrigin?:Origin; envOrigins?:Map<string,Origin>; graph:EffectiveGraph; endpoints:Map<NodeId,Record<string,ResolvedEndpoint>>; stage:string; composition:"service"|"mesh"; projectDir:string; allocator:GeneratedComposeNameAllocator; validationOnly:boolean; interpolate?:ComposeInterpolator }
+export interface TesterCompileResult { document:ComposeDocument; runner:string; serviceNames:string[]; testerBuild?:ExportableBuild }
 export function compileTester(input:TesterCompileInput):TesterCompileResult {
   const {tester,origin,stage,composition}=input;
   const file=resolveInsideProject(origin.projectDir,tester.compose,{sourceFile:origin.sourceFile,configPath:`${origin.configPath}.compose`,stage});
@@ -55,5 +59,54 @@ export function compileTester(input:TesterCompileInput):TesterCompileResult {
   selected.env_file=[...(Array.isArray(selected.env_file)?selected.env_file:selected.env_file?[selected.env_file]:[]),{path:path.relative(input.projectDir,dotenv).replace(/\\/g,"/"),required:false}];
   const testerDotenv=Object.fromEntries(Object.entries(readDotenvValues(dotenv)).map(([key,value])=>[key,value.replace(/\$/g,"$$$$")]));
   selected.environment={...defaults,...testerDotenv,...resolved};
-  return {document:named.document,runner,serviceNames:Object.keys(named.document.services)};
+
+  const rawRep = raw.services[tester.service]!;
+  let testerBuild = extractLocalComposeBuild(rawRep, path.dirname(file), `services.${tester.service}`, file);
+  if (testerBuild) {
+    const pending: Record<string, string> = {};
+    const unescapedArgs: Record<string, string> = {};
+    for (const [k, v] of Object.entries(testerBuild.args)) {
+      if (needsInterpolation(v)) {
+        pending[k] = v;
+      } else {
+        unescapedArgs[k] = v.replace(/\$\$/g, "$");
+      }
+    }
+    if (Object.keys(pending).length > 0 && input.interpolate) {
+      const interpolated = input.interpolate(input.projectDir, { [runner]: pending } as BuildArgsByService);
+      for (const [k, v] of Object.entries(interpolated[runner] ?? {})) {
+        unescapedArgs[k] = v;
+      }
+    } else if (Object.keys(pending).length > 0 && !input.validationOnly) {
+      const interpolated = composeInterpolator(input.projectDir, { [runner]: pending } as BuildArgsByService);
+      for (const [k, v] of Object.entries(interpolated[runner] ?? {})) {
+        unescapedArgs[k] = v;
+      }
+    } else {
+      for (const [k, v] of Object.entries(pending)) {
+        unescapedArgs[k] = v;
+      }
+    }
+    testerBuild = { ...testerBuild, args: unescapedArgs };
+    if (fs.existsSync(testerBuild.dockerfile)) {
+      const declEnvEntries: EnvArgCollisionEntry[] = [];
+      for (const key of Object.keys(tester.env ?? {})) {
+        const leaf = input.envOrigins?.get(key) ?? { ...origin, configPath: `${origin.configPath}.env.${key}` };
+        declEnvEntries.push({ key, sourceFile: leaf.sourceFile, configPath: leaf.configPath });
+      }
+      const envEntries = [
+        ...declEnvEntries,
+        ...collectComposeServiceEnvEntries(rawRep, file, tester.service, [{ filePath: dotenv, configPath: ".env.e2e-tester" }]),
+      ];
+      assertNoEnvArgCollisions({
+        dockerfile: testerBuild.dockerfile,
+        target: testerBuild.target,
+        args: testerBuild.args,
+        envEntries,
+        stage: stage as Environment,
+        composition,
+      });
+    }
+  }
+  return {document:named.document,runner,serviceNames:Object.keys(named.document.services),...(testerBuild?{testerBuild}:{})};
 }

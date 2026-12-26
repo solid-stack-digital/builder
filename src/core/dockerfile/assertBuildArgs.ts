@@ -2,8 +2,14 @@ import { readFileSync } from "node:fs";
 import { ConfigError } from "../../errors/ConfigError.js";
 import type { Environment, ExecutionMode } from "../../types/index.js";
 import { EXEC_MODE_KEY, INFRA_MODE_KEY } from "../config/builderEnvironment.js";
-import { isPredefinedArg, targetClosure, unquoteArgDefault } from "./../dockerfile/analyzeDockerfile.js";
-import { parseArgEntries, parseDockerfile, parseEnvNames, type ParsedDockerfile } from "./../dockerfile/parseDockerfile.js";
+import { findStage, isPlatformArg, isPredefinedArg, stageClosure, unquoteArgDefault } from "./../dockerfile/analyzeDockerfile.js";
+import { parseArgEntries, parseDockerfile, parseEnvNames, type DockerStage, type ParsedDockerfile } from "./../dockerfile/parseDockerfile.js";
+
+export interface EnvArgCollisionEntry {
+  readonly key: string;
+  readonly sourceFile: string;
+  readonly configPath: string;
+}
 
 function extractVarRefs(text: string): readonly string[] {
   const names: string[] = [];
@@ -38,17 +44,23 @@ function extractVarRefs(text: string): readonly string[] {
   return names;
 }
 
-export function assertBuildArgs(input: {
+export function collectTargetClosureArgNames(input: {
   readonly dockerfile: string;
-  readonly target: ExecutionMode;
+  readonly target: string | undefined;
   readonly args: Readonly<Record<string, string>>;
   readonly stage: Environment;
   readonly composition: "service" | "mesh";
-}): void {
+}): {
+  readonly parsed: ParsedDockerfile;
+  readonly closure: readonly DockerStage[];
+  readonly closureArgNames: ReadonlySet<string>;
+  readonly globalFromVarNames: ReadonlySet<string>;
+  readonly effectiveTargetName: string;
+} {
   const fail = (reason: string): never => {
     throw new ConfigError({
       sourceFile: input.dockerfile,
-      configPath: `Dockerfile.${input.target}`,
+      configPath: `Dockerfile.${input.target ?? "final"}`,
       stage: input.stage,
       composition: input.composition,
       reason,
@@ -64,9 +76,16 @@ export function assertBuildArgs(input: {
   };
   const parsed = parseOrFail();
 
+  const rootStage = input.target !== undefined
+    ? findStage(parsed, input.target)
+    : parsed.stages[parsed.stages.length - 1];
+  if (!rootStage) {
+    fail(input.target !== undefined ? `Dockerfile target "${input.target}" not found` : "Dockerfile has no FROM stage");
+  }
+
   const closureOrFail = () => {
     try {
-      return targetClosure(parsed, input.target, input.args);
+      return stageClosure(parsed, rootStage!, input.args);
     } catch (error) {
       return fail(error instanceof Error ? error.message : String(error));
     }
@@ -105,12 +124,6 @@ export function assertBuildArgs(input: {
         for (const entry of parseArgEntries(inst, parsed.escape)) {
           closureArgNames.add(entry.name);
         }
-      } else if (inst.keyword === "ENV") {
-        for (const envName of parseEnvNames(inst, parsed.escape)) {
-          if (envName === EXEC_MODE_KEY || envName === INFRA_MODE_KEY) {
-            fail(`Dockerfile must not set ${envName} with ENV`);
-          }
-        }
       }
     }
   }
@@ -122,6 +135,78 @@ export function assertBuildArgs(input: {
       if (globalArgNames.has(dep) && !globalFromVarNames.has(dep)) {
         globalFromVarNames.add(dep);
         globalQueue.push(dep);
+      }
+    }
+  }
+
+  const effectiveTargetName = input.target ?? rootStage!.name ?? String(rootStage!.index);
+  return { parsed, closure, closureArgNames, globalFromVarNames, effectiveTargetName };
+}
+
+export function assertNoEnvArgCollisions(input: {
+  readonly dockerfile: string;
+  readonly target: string | undefined;
+  readonly args: Readonly<Record<string, string>>;
+  readonly envEntries: readonly EnvArgCollisionEntry[];
+  readonly stage: Environment;
+  readonly composition: "service" | "mesh";
+}): void {
+  if (input.envEntries.length === 0) return;
+  const { closureArgNames, globalFromVarNames, effectiveTargetName } = collectTargetClosureArgNames({
+    dockerfile: input.dockerfile,
+    target: input.target,
+    args: input.args,
+    stage: input.stage,
+    composition: input.composition,
+  });
+  for (const entry of input.envEntries) {
+    if (isPredefinedArg(entry.key) || isPlatformArg(entry.key)) continue;
+    if (closureArgNames.has(entry.key) || globalFromVarNames.has(entry.key)) {
+      throw new ConfigError({
+        sourceFile: entry.sourceFile,
+        configPath: entry.configPath,
+        stage: input.stage,
+        composition: input.composition,
+        value: entry.key,
+        reason: `Runtime environment variable "${entry.key}" collides with Dockerfile ARG in target "${effectiveTargetName}" (${input.dockerfile})`,
+      });
+    }
+  }
+}
+
+export function assertBuildArgs(input: {
+  readonly dockerfile: string;
+  readonly target: ExecutionMode;
+  readonly args: Readonly<Record<string, string>>;
+  readonly stage: Environment;
+  readonly composition: "service" | "mesh";
+}): void {
+  const fail = (reason: string): never => {
+    throw new ConfigError({
+      sourceFile: input.dockerfile,
+      configPath: `Dockerfile.${input.target}`,
+      stage: input.stage,
+      composition: input.composition,
+      reason,
+    });
+  };
+
+  const { parsed, closure, closureArgNames, globalFromVarNames } = collectTargetClosureArgNames({
+    dockerfile: input.dockerfile,
+    target: input.target,
+    args: input.args,
+    stage: input.stage,
+    composition: input.composition,
+  });
+
+  for (const stage of closure) {
+    for (const inst of stage.instructions) {
+      if (inst.keyword === "ENV") {
+        for (const envName of parseEnvNames(inst, parsed.escape)) {
+          if (envName === EXEC_MODE_KEY || envName === INFRA_MODE_KEY) {
+            fail(`Dockerfile must not set ${envName} with ENV`);
+          }
+        }
       }
     }
   }

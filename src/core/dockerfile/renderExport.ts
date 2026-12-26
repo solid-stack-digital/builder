@@ -1,12 +1,12 @@
 import { ScriptError } from "../../errors/ScriptError.js";
-import type { MainBuild } from "../composition/types.js";
+import type { ExportableBuild } from "../composition/types.js";
 import {
   expandFromBase,
   findStage,
   isPlatformArg,
   isPredefinedArg,
   resolveGlobalArgs,
-  targetClosure,
+  stageClosure,
 } from "./analyzeDockerfile.js";
 import { parseArgEntries, parseDockerfile, type DockerInstruction, type ParsedDockerfile } from "./parseDockerfile.js";
 
@@ -45,11 +45,16 @@ function resolveEarlierStageIndex(
 }
 
 /** Pure. Throws ScriptError for every decision-13 content failure. */
-export function renderExport(source: string, build: MainBuild): string {
+export function renderExport(source: string, build: ExportableBuild): string {
   for (const key of build.buildKeys) {
     if (!ALLOWED_BUILD_KEYS.has(key)) {
       throw new ScriptError(`Cannot export Dockerfile: unsupported build key "${key}"`);
     }
+  }
+  if (build.valuelessArgKeys.length > 0) {
+    throw new ScriptError(
+      `Cannot export Dockerfile: build arg "${build.valuelessArgKeys[0]}" has no value in Compose`,
+    );
   }
   if (build.referenceArgKeys.length > 0) {
     throw new ScriptError(
@@ -72,14 +77,20 @@ export function renderExport(source: string, build: MainBuild): string {
     throw new ScriptError("Cannot export Dockerfile: the last instruction ends with a line continuation");
   }
 
-  const targetStage = findStage(parsed, build.target);
+  const targetStage = build.target !== undefined
+    ? findStage(parsed, build.target)
+    : parsed.stages[parsed.stages.length - 1];
   if (!targetStage) {
-    throw new ScriptError(`Cannot export Dockerfile: target "${build.target}" not found`);
+    throw new ScriptError(
+      build.target !== undefined
+        ? `Cannot export Dockerfile: target "${build.target}" not found`
+        : "Cannot export Dockerfile: Dockerfile has no FROM stage",
+    );
   }
 
   let closure;
   try {
-    closure = targetClosure(parsed, build.target, build.args);
+    closure = stageClosure(parsed, targetStage, build.args);
   } catch (error) {
     throw new ScriptError(error instanceof Error ? error.message : String(error));
   }
@@ -176,7 +187,7 @@ export function renderExport(source: string, build: MainBuild): string {
   }
 
   const isLastStage = targetStage.index === parsed.stages.length - 1;
-  if (!isLastStage) {
+  if (build.target !== undefined && !isLastStage) {
     const lastLine = outputLines[outputLines.length - 1];
     if (lastLine === "") {
       outputLines.splice(outputLines.length - 1, 0, `FROM ${build.target}`);

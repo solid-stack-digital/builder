@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { runCli } from "../../src/cli.js";
@@ -80,6 +81,7 @@ describe("Dockerfile export", () => {
       args: { EXEC_MODE: "prod", INFRA_MODE: "integrated", A: 'a"b', B: "c$d", C: "e\\f", D: "" },
       referenceArgKeys: [],
       buildKeys: ["context", "dockerfile", "target", "args"],
+      valuelessArgKeys: [],
     });
     expect(out).toContain('A="a\\"b" B="c\\$d" C="e\\\\f" D=""');
 
@@ -91,6 +93,7 @@ describe("Dockerfile export", () => {
         args: { EXEC_MODE: "prod", INFRA_MODE: "integrated", A: "line1\nline2" },
         referenceArgKeys: [],
         buildKeys: ["context", "dockerfile", "target", "args"],
+      valuelessArgKeys: [],
       }),
     ).toThrow(/newline/);
   });
@@ -148,6 +151,7 @@ describe("Dockerfile export", () => {
         args: { EXEC_MODE: "prod", INFRA_MODE: "integrated" },
         referenceArgKeys: [],
         buildKeys: ["context", "secrets"],
+        valuelessArgKeys: [],
       }),
     ).toThrow(/secrets/);
   });
@@ -163,6 +167,7 @@ describe("Dockerfile export", () => {
       args: { EXEC_MODE: "prod", INFRA_MODE: "integrated", APP: 'x`y"z$w' },
       referenceArgKeys: [],
       buildKeys: ["context", "dockerfile", "target", "args"],
+      valuelessArgKeys: [],
     });
     expect(rendered.startsWith("\uFEFF# escape=`\r\n" + EXPORT_HEADER + "\r\n")).toBe(true);
     expect(rendered).toContain('ARG EXEC_MODE="prod" INFRA_MODE="integrated" APP="x``y`"z`$w"\r\n');
@@ -352,6 +357,7 @@ describe("Dockerfile export", () => {
         args: { EXEC_MODE: "prod", INFRA_MODE: "integrated" },
         referenceArgKeys: [],
         buildKeys: ["context", "dockerfile", "target", "args"],
+      valuelessArgKeys: [],
       }),
     ).toThrow(/line continuation/);
   });
@@ -373,5 +379,208 @@ describe("Dockerfile export", () => {
       exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: symlinkPath }),
     ).toThrow(/--out is the source Dockerfile/);
     expect(fs.readFileSync(sourcePath, "utf8")).toBe(headeredSource);
+  });
+
+  it("[EXP17] exports reachable and dormant ordinary modules including targetless Dockerfiles", () => {
+    const root = writeBasic();
+    const build = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+    build.services.migrate = { compose: "migrate.yml", service: "migrate" };
+    fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+    fs.writeFileSync(
+      path.join(root, "migrate.yml"),
+      "services:\n  migrate:\n    build:\n      context: .\n      dockerfile: Dockerfile.migrate\n      args:\n        JOB_NAME: seed\n",
+    );
+    fs.writeFileSync(
+      path.join(root, "Dockerfile.migrate"),
+      "FROM alpine\nARG JOB_NAME\nCMD [\"echo\", \"ok\"]\n",
+    );
+    const out = path.join(root, "out/Dockerfile.migrate");
+    const res = exportDockerfile(
+      { composition: "service", stage: "e2e", service: "migrate", full: false },
+      { projectDir: root, out },
+    );
+    const content = fs.readFileSync(res.dockerfile, "utf8");
+    expect(content).toContain('ARG JOB_NAME="seed"');
+    expect(content).not.toMatch(/\nFROM undefined/);
+    expect(res.service).toBe("migrate");
+  });
+
+  it("[EXP18] exports service tester, mesh tester, and dormant mesh ordinary module", () => {
+    const root = writeBasic();
+    fs.writeFileSync(
+      path.join(root, "e2e/compose.yml"),
+      "services:\n  runner:\n    build:\n      context: ..\n      dockerfile: Dockerfile.tester\n      args:\n        SUITE: e2e\n",
+    );
+    fs.writeFileSync(
+      path.join(root, "Dockerfile.tester"),
+      "FROM alpine\nARG SUITE\nCMD [\"echo\", \"ok\"]\n",
+    );
+    const svcTesterOut = path.join(root, "out/Dockerfile.tester");
+    const svcTester = exportDockerfile(
+      { composition: "service", stage: "e2e", service: "tester", full: false },
+      { projectDir: root, out: svcTesterOut },
+    );
+    expect(fs.readFileSync(svcTester.dockerfile, "utf8")).toContain('ARG SUITE="e2e"');
+
+    const meshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "builder-v5-exp18-"));
+    try {
+      const apiDir = path.join(meshRoot, "api");
+      fs.mkdirSync(apiDir, { recursive: true });
+      const apiBuild = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+      apiBuild.services.backup = { compose: "backup.yml", service: "backup" };
+      fs.writeFileSync(path.join(apiDir, "build.json"), JSON.stringify(apiBuild));
+      fs.writeFileSync(path.join(apiDir, "Dockerfile"), SRC);
+      fs.writeFileSync(path.join(apiDir, "tester.yml"), "services:\n  tester:\n    image: alpine\n");
+      fs.writeFileSync(path.join(apiDir, "backup.yml"), "services:\n  backup:\n    build:\n      context: .\n      dockerfile: Dockerfile.backup\n      args:\n        BKP: nightly\n");
+      fs.writeFileSync(path.join(apiDir, "Dockerfile.backup"), "FROM alpine\nARG BKP\nCMD [\"echo\", \"ok\"]\n");
+      fs.writeFileSync(path.join(meshRoot, "tester.yml"), "services:\n  tester:\n    build:\n      context: .\n      dockerfile: Dockerfile.tester\n      args:\n        MESH_SUITE: global\n");
+      fs.writeFileSync(path.join(meshRoot, "Dockerfile.tester"), "FROM alpine\nARG MESH_SUITE\nCMD [\"echo\", \"ok\"]\n");
+      fs.writeFileSync(path.join(meshRoot, "mesh.json"), JSON.stringify({
+        name: "m",
+        services: { api: { source: "./api" }, tester: { compose: "tester.yml", service: "tester" } },
+      }));
+
+      const meshTester = exportDockerfile(
+        { composition: "mesh", stage: "e2e", source: "tester" },
+        { projectDir: meshRoot, out: path.join(meshRoot, "out/Dockerfile.tester") },
+      );
+      expect(fs.readFileSync(meshTester.dockerfile, "utf8")).toContain('ARG MESH_SUITE="global"');
+
+      const meshDormant = exportDockerfile(
+        { composition: "mesh", stage: "e2e", source: "api", service: "backup" },
+        { projectDir: meshRoot, out: path.join(meshRoot, "out/Dockerfile.backup") },
+      );
+      expect(fs.readFileSync(meshDormant.dockerfile, "utf8")).toContain('ARG BKP="nightly"');
+    } finally {
+      fs.rmSync(meshRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("[EXP19] exports multi-variant service independently and rejects missing variant", () => {
+    const root = writeBasic();
+    put(root, "FROM alpine AS base\nARG EXEC_MODE\nARG INFRA_MODE\nARG APP_VARIANT\nFROM base AS dev\nCMD [\"echo\", \"dev\"]\nFROM base AS test\nCMD [\"echo\", \"test\"]\nFROM base AS prod\nHEALTHCHECK CMD true\nCMD [\"echo\", \"ok\"]\n");
+    const build = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+    build.variants = {
+      web: { services: { main: { buildArgs: { APP_VARIANT: "web" } } } },
+      admin: { services: { main: { buildArgs: { APP_VARIANT: "admin" } } } },
+    };
+    fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: path.join(root, "out/no-var") }),
+    ).toThrow(/specify --variant/);
+
+    const web = exportDockerfile(
+      { composition: "service", stage: "prod", full: false, variant: "web" },
+      { projectDir: root, out: path.join(root, "out/Dockerfile.web") },
+    );
+    const admin = exportDockerfile(
+      { composition: "service", stage: "prod", full: false, variant: "admin" },
+      { projectDir: root, out: path.join(root, "out/Dockerfile.admin") },
+    );
+    expect(fs.readFileSync(web.dockerfile, "utf8")).toContain('ARG APP_VARIANT="web"');
+    expect(fs.readFileSync(admin.dockerfile, "utf8")).toContain('ARG APP_VARIANT="admin"');
+    expect(web.variant).toBe("web");
+    expect(admin.variant).toBe("admin");
+  });
+
+  it("[EXP20] interpolates ${VAR} in ordinary build.args and rejects valueless entries", () => {
+    const root = writeBasic();
+    const build = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+    build.services.job = { compose: "job.yml", service: "job" };
+    fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+    fs.writeFileSync(path.join(root, "Dockerfile.job"), "FROM alpine\nARG VER\nCMD [\"echo\", \"ok\"]\n");
+    fs.writeFileSync(path.join(root, "job.yml"), "services:\n  job:\n    build:\n      context: .\n      dockerfile: Dockerfile.job\n      args:\n        VER: \"${MY_VER}\"\n");
+    const out = path.join(root, "out/Dockerfile.job");
+    exportDockerfile(
+      { composition: "service", stage: "prod", service: "job", full: false },
+      { projectDir: root, out, interpolate: () => ({ job: { VER: "2.3.4" } }) },
+    );
+    expect(fs.readFileSync(out, "utf8")).toContain('ARG VER="2.3.4"');
+
+    fs.writeFileSync(path.join(root, "job.yml"), "services:\n  job:\n    build:\n      context: .\n      dockerfile: Dockerfile.job\n      args:\n        - VER\n");
+    const outList = path.join(root, "out/Dockerfile.list");
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", service: "job", full: false }, { projectDir: root, out: outList }),
+    ).toThrow(/has no value in Compose/);
+    expect(fs.existsSync(outList)).toBe(false);
+
+    fs.writeFileSync(path.join(root, "job.yml"), "services:\n  job:\n    build:\n      context: .\n      dockerfile: Dockerfile.job\n      args:\n        VER: null\n");
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", service: "job", full: false }, { projectDir: root, out: outList }),
+    ).toThrow(/has no value in Compose/);
+    expect(fs.existsSync(outList)).toBe(false);
+  });
+
+  it("[EXP21] rejects image-only, unknown service, unsupported build key, and unresolved ARG", () => {
+    const root = writeBasic();
+    const build = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+    build.services.cache = { compose: "cache.yml", service: "cache" };
+    build.services.sshjob = { compose: "sshjob.yml", service: "sshjob" };
+    fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+    fs.writeFileSync(path.join(root, "cache.yml"), "services:\n  cache:\n    image: redis:7\n");
+    fs.writeFileSync(path.join(root, "sshjob.yml"), "services:\n  sshjob:\n    build:\n      context: .\n      dockerfile: Dockerfile.ssh\n      ssh:\n        - default\n");
+    fs.writeFileSync(path.join(root, "Dockerfile.ssh"), "FROM alpine\nCMD [\"echo\", \"ok\"]\n");
+
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", service: "cache", full: false }, { projectDir: root, out: path.join(root, "out/c") }),
+    ).toThrow(/no local Dockerfile build/);
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", service: "nope", full: false }, { projectDir: root, out: path.join(root, "out/n") }),
+    ).toThrow(/Unknown service/);
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", service: "sshjob", full: false }, { projectDir: root, out: path.join(root, "out/s") }),
+    ).toThrow(/unsupported build key "ssh"/);
+  });
+
+  it("[EXP22] .dockerignore lookup prefers ${dockerfile}.dockerignore over <context>/.dockerignore", () => {
+    const root = writeBasic();
+    const build = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+    build.services.job = { compose: "job.yml", service: "job" };
+    fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+    fs.writeFileSync(path.join(root, "job.yml"), "services:\n  job:\n    build:\n      context: .\n      dockerfile: Dockerfile.job\n");
+    fs.writeFileSync(path.join(root, "Dockerfile.job"), "FROM alpine\nCMD [\"echo\", \"ok\"]\n");
+    fs.writeFileSync(path.join(root, ".dockerignore"), "context-ignore\n");
+    const out = path.join(root, "out/Dockerfile.job");
+    const res1 = exportDockerfile({ composition: "service", stage: "prod", service: "job", full: false }, { projectDir: root, out });
+    expect(res1.dockerignore).toBe(`${out}.dockerignore`);
+    expect(fs.readFileSync(`${out}.dockerignore`, "utf8")).toContain("context-ignore");
+
+    fs.writeFileSync(path.join(root, "Dockerfile.job.dockerignore"), "per-file-ignore\n");
+    const res2 = exportDockerfile({ composition: "service", stage: "prod", service: "job", full: false }, { projectDir: root, out });
+    expect(fs.readFileSync(res2.dockerignore!, "utf8")).toContain("per-file-ignore");
+
+    fs.unlinkSync(path.join(root, "Dockerfile.job.dockerignore"));
+    fs.unlinkSync(path.join(root, ".dockerignore"));
+    const res3 = exportDockerfile({ composition: "service", stage: "prod", service: "job", full: false }, { projectDir: root, out });
+    expect(res3.dockerignore).toBeUndefined();
+    expect(fs.existsSync(`${out}.dockerignore`)).toBe(false);
+  });
+
+  it("[EXP23] non-main export does not require ARG EXEC_MODE or INFRA_MODE", () => {
+    const root = writeBasic();
+    const build = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+    build.services.job = { compose: "job.yml", service: "job" };
+    fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+    fs.writeFileSync(path.join(root, "job.yml"), "services:\n  job:\n    build:\n      context: .\n      dockerfile: Dockerfile.job\n      args:\n        TOOL: jq\n");
+    fs.writeFileSync(path.join(root, "Dockerfile.job"), "FROM alpine\nARG TOOL\nCMD [\"echo\", \"ok\"]\n");
+    const out = path.join(root, "out/Dockerfile.job");
+    const res = exportDockerfile({ composition: "service", stage: "prod", service: "job", full: false }, { projectDir: root, out });
+    expect(fs.readFileSync(res.dockerfile, "utf8")).toContain('ARG TOOL="jq"');
+  });
+
+  it("[EXP24] exportDockerfile returns full metadata object", () => {
+    const root = writeBasic();
+    put(root, "FROM alpine AS base\nARG EXEC_MODE\nARG INFRA_MODE\nFROM base AS dev\nCMD [\"echo\", \"dev\"]\nFROM base AS test\nCMD [\"echo\", \"test\"]\nFROM base AS prod\nHEALTHCHECK CMD true\nCMD [\"echo\", \"ok\"]\n");
+    const out = path.join(root, "out/Dockerfile");
+    const res = exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out });
+    expect(res).toEqual({
+      dockerfile: out,
+      context: root,
+      dockerignore: undefined,
+      stage: "prod",
+      service: "main",
+      variant: undefined,
+    });
   });
 });
