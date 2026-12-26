@@ -31,6 +31,10 @@ export const registerUpCommand = (cmd: Command): void => {
       "Remove locally built test images on teardown (test stages only)"
     )
     .option(
+      "--variant <name>",
+      "Service variant to run"
+    )
+    .option(
       "-C, --project-dir <dir>",
       "Service project directory (defaults to cwd)"
     )
@@ -59,6 +63,7 @@ The test command runs unit tests before E2E.`
           silenceWarnings: options.silenceWarnings,
           full: Boolean(options.full),
           cleanImages: Boolean(options.cleanImages),
+          ...(options.variant !== undefined ? { variant: options.variant } : {}),
         });
         if (exitCode !== 0) {
           throw new CommandExitError(exitCode);

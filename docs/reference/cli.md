@@ -4,19 +4,20 @@ The installed package exposes `builder` and `solid-builder`. Use `-C <dir>` to s
 
 | Command | Meaning |
 |---|---|
-| `builder check [-C dir]` | Check a standalone source. |
-| `builder service up dev [--full] [-d] [--dry-run] [-C dir]` | Isolated dev by default; `--full` includes effective requisites. |
-| `builder service up prod [-d] [--dry-run] [-C dir]` | Integrated production main. |
-| `builder service up test [--clean-images] [-C dir]` | Unit, strict cleanup, then service E2E. |
-| `builder service up test-unit [--clean-images] [-C dir]` | Only the unit phase, main target `test`. |
-| `builder service up test-e2e [--clean-images] [-C dir]` | Only service E2E, main target `prod`. |
-| `builder service down [dev\|prod\|test\|test-unit\|test-e2e] [-v] [-C dir]` | Stop saved standalone runtime. Test stages remove ephemeral volumes by default; check `--help` for `dev`/`prod` volume options. |
-| `builder mesh check [-C dir]` | Check mesh and sources. `--require-tester` remains a redundant compatibility flag because V3 already requires a tester. |
+| `builder check [--variant <name>] [-C dir]` | Check a standalone source (all declared variants and dormant modules when `--variant` is omitted). |
+| `builder service up dev [--full] [--variant <name>] [-d] [--dry-run] [-C dir]` | Isolated dev by default; `--full` includes effective requisites. |
+| `builder service up prod [--variant <name>] [-d] [--dry-run] [-C dir]` | Integrated production main. |
+| `builder service up test [--variant <name>] [--clean-images] [-C dir]` | Unit, strict cleanup, then service E2E (runs all declared variants sequentially when omitted). |
+| `builder service up test-unit [--variant <name>] [--clean-images] [-C dir]` | Only the unit phase, main target `test`. |
+| `builder service up test-e2e [--variant <name>] [--clean-images] [-C dir]` | Only service E2E, main target `prod`. |
+| `builder service run <service> [dev\|prod\|test\|e2e] [--variant <name>] [--dry-run] [--debug] [--clean-images] [-C dir]` | Run a declared ordinary module (and its transitive requisites) in an isolated project without touching `.builder/run*.state`. Defaults stage to `prod`. |
+| `builder service down [dev\|prod\|test\|test-unit\|test-e2e] [--variant <name>] [-v] [-C dir]` | Stop saved standalone runtime. Test stages remove ephemeral volumes by default; check `--help` for `dev`/`prod` volume options. |
+| `builder mesh check [-C dir]` | Check mesh, sources, and dormant ordinary modules. `--require-tester` remains a redundant compatibility flag because V3 already requires a tester. |
 | `builder mesh up dev\|prod\|test [-d] [--dry-run] [--clean-images] [-C dir]` | Integrated mesh; `test` runs source tests then global E2E (`--clean-images` applies only to `test`). |
 | `builder mesh down [dev\|prod\|test] [-v] [-C dir]` | Stop saved mesh runtime. Test stages remove ephemeral volumes by default. |
-| `builder service export env [dev\|prod\|test\|e2e] [-C dir] [--full]` | Export resolved main environment; no tester export. |
-| `builder service export dockerfile <stage> --out <path> [--full] [-C dir]` | Export a deployable Dockerfile for a service stage (`dev\|prod\|test\|e2e`). |
-| `builder mesh export dockerfile <source> <stage> --out <path> [-C dir]` | Export a deployable Dockerfile for a mesh source stage (`dev\|prod\|e2e`). |
+| `builder service export env [dev\|prod\|test\|e2e] [--variant <name>] [-C dir] [--full]` | Export resolved main environment (defaults to `.env.<stage>.<variant>.resolved` when `--variant` is active); no tester export. |
+| `builder service export dockerfile <stage> [--service <name>] [--variant <name>] --out <path> [--json] [--full] [-C dir]` | Export a deployable Dockerfile for `main` (default), an ordinary module (reachable or dormant), or `tester` (`dev\|prod\|test\|e2e`). |
+| `builder mesh export dockerfile <source\|tester> <stage> [--service <name>] --out <path> [--json] [-C dir]` | Export a deployable Dockerfile for a mesh source (`main` or ordinary module) or global `tester` (`dev\|prod\|e2e`). |
 | `builder prune [-v\|--volumes] [--images] [--all] [--lifecycle <dev\|prod\|test>] [--build-cache] [--dry-run]` | Prune unused Builder-labelled containers, networks, and dangling images; `--volumes` and `--images` expand to unused volumes/images, `--all` enables both (excluding build cache), `--lifecycle` scopes to one lifecycle, and `--build-cache` opts into host-wide BuildKit cache pruning. |
 
 `up` also accepts `--debug`, `--skip-checks`, and `--silence-warnings` where shown by `--help`. Detached mode is for long-lived dev/prod, not test workflows. There is no public `mesh up test-e2e` or `mesh up test-unit`. `test-unit` and `test-e2e` never select matching Dockerfile targets; see the [stage matrix](stage-matrix.md). `down` may retain compatibility phase names to recover saved runs even when `up` no longer accepts them.

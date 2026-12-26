@@ -223,17 +223,12 @@ function resolveEarlierStage(
   return undefined;
 }
 
-/** Ascending stage index. `args` expands variables in FROM lines. Throws Error with a plain reason. */
-export function targetClosure(
+/** Ascending stage index for an already-located DockerStage. */
+export function stageClosure(
   file: ParsedDockerfile,
-  target: string,
+  rootStage: DockerStage,
   args: Readonly<Record<string, string>>,
 ): readonly DockerStage[] {
-  const rootStage = findStage(file, target);
-  if (!rootStage) {
-    throw new Error(`Dockerfile target "${target}" not found`);
-  }
-
   const globalDefaults = resolveGlobalArgs(file, args);
   const visited = new Set<number>();
   const queue: DockerStage[] = [rootStage];
@@ -268,4 +263,17 @@ export function targetClosure(
     .sort((a, b) => a - b)
     .map((idx) => file.stages[idx])
     .filter((s): s is DockerStage => s !== undefined);
+}
+
+/** Ascending stage index. `args` expands variables in FROM lines. Throws Error with a plain reason. */
+export function targetClosure(
+  file: ParsedDockerfile,
+  target: string,
+  args: Readonly<Record<string, string>>,
+): readonly DockerStage[] {
+  const rootStage = findStage(file, target);
+  if (!rootStage) {
+    throw new Error(`Dockerfile target "${target}" not found`);
+  }
+  return stageClosure(file, rootStage, args);
 }

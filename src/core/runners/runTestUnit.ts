@@ -1,8 +1,12 @@
+import path from "node:path";
+import pc from "picocolors";
 import { stringify } from "yaml";
+import { getBuildJson } from "../../utils/getBuildJson.js";
 import type { RunOptions } from "../RunOptions.js";
 import { compileServiceComposition } from "../composition/compileServiceComposition.js";
 import type { CompiledComposition } from "../composition/types.js";
 import { nodeId } from "../config/types.js";
+import { resolveRequestedVariant } from "../config/variants.js";
 import { persistHostPortAllocations, removeHostPortAllocations } from "../config/hostPorts.js";
 import { checkHostPortCollisions, extractHostPorts } from "../../utils/checkPortCollision.js";
 import { redactYamlSecrets } from "../../utils/redactSecrets.js";
@@ -27,19 +31,33 @@ async function runUnitWithLocalModules(compiled:CompiledComposition,yaml:string,
   await finishFollow(follower);
   return status;
 }
-export async function runTestUnit(options:RunOptions,adapters:UnitRuntimeAdapters={}):Promise<number> {
-  const compiled=compileServiceComposition("test",options.projectDir,{validationMode:Boolean(options.dryRun)}),yaml=stringify(compiled.compose);
+async function runSingleTestUnit(options:RunOptions,variant:string|undefined,adapters:UnitRuntimeAdapters={}):Promise<number> {
+  const compiled=compileServiceComposition("test",options.projectDir,{...(variant!==undefined?{variant}:{}),validationMode:Boolean(options.dryRun)}),yaml=stringify(compiled.compose);
   const main=compiled.mainServiceNames.get(nodeId(undefined,"main"))!;
   if(options.debug)currentOutput().log(redactYamlSecrets(yaml));
   if(options.dryRun)return 0;
   await (adapters.checkPorts??checkHostPortCollisions)(extractHostPorts(yaml));
   await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,silent:true});
   persistHostPortAllocations(options.projectDir,compiled.allocations);
-  writeRunState(options.projectDir,{projectName:compiled.projectName,stage:"test-unit",configStage:"test",workflow:"test",composition:"service",projectDir:options.projectDir,runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:[],allocatedEndpointKeys:[...compiled.allocations.keys()]});
+  writeRunState(options.projectDir,{projectName:compiled.projectName,stage:"test-unit",configStage:"test",workflow:"test",composition:"service",projectDir:options.projectDir,...(variant!==undefined?{variant}:{}),runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:[],allocatedEndpointKeys:[...compiled.allocations.keys()]},variant);
   const compose=adapters.compose??runCompose;
   const removeImages=options.cleanImages?("local" as const):undefined;
   const execute=compiled.runtimeServiceNames.length===1
     ?()=>compose(["up","--build","--abort-on-container-exit","--exit-code-from",main,main],yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"})
     :()=>runUnitWithLocalModules(compiled,yaml,main,options.projectDir,compose,adapters.inspectExit??inspectRunnerExit,followerFor(adapters),options.cleanImages);
-  return runWithCleanup(execute,async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"});removeHostPortAllocations(options.projectDir,[...compiled.allocations.keys()]);clearRunState(options.projectDir);});
+  return runWithCleanup(execute,async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"});removeHostPortAllocations(options.projectDir,[...compiled.allocations.keys()]);clearRunState(options.projectDir,variant);});
+}
+export async function runTestUnit(options:RunOptions,adapters:UnitRuntimeAdapters={}):Promise<number> {
+  const variants = resolveRequestedVariant(getBuildJson(options.projectDir), options.variant, "all-or-one", {
+    sourceFile: path.join(options.projectDir, "build.json"),
+    command: "builder service up test-unit",
+  });
+  for (const variant of variants) {
+    if (variants.length > 1 && variant !== undefined) {
+      currentOutput().log(pc.bold(pc.cyan(`\n[variant: ${variant}] Running unit tests\n`)));
+    }
+    const status = await runSingleTestUnit(options, variant, adapters);
+    if (status !== 0) return status;
+  }
+  return 0;
 }

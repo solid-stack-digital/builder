@@ -6,10 +6,30 @@ import { applyServiceOverlay, stageOverlayChain } from "./stageMerge.js";
 import type { EffectiveBuildConfig, EffectiveService, Origin } from "./types.js";
 
 export const ISOLATED_OVERLAY_KEY = "on-inframode-isolated" as const;
-export interface ResolveBuildStageOptions { isolated?: boolean }
+export interface ResolveBuildStageOptions {
+  readonly isolated?: boolean;
+  readonly variant?: string;
+}
 const originFor = (sourceFile: string, configPath: string, layer: "base" | Environment, isolatedOverlay = false): Origin => ({ sourceFile, configPath, projectDir: path.dirname(sourceFile), scope: "build", layer, ...(isolatedOverlay ? { isolatedOverlay: true as const } : {}) });
 const fail = (sourceFile: string, stage: Environment, configPath: string, reason: string, value?: unknown): never => { throw new ConfigError({ sourceFile, stage, composition: "service", configPath, reason, value }); };
 export function resolveBuildStage(build: BuildJson, stage: Environment, sourceFile: string, options: ResolveBuildStageOptions = {}): EffectiveBuildConfig {
+  const declaredVariants = build.variants ? Object.keys(build.variants).sort((a, b) => a.localeCompare(b)) : [];
+  let activeVariant: string | undefined;
+  if (declaredVariants.length === 0) {
+    if (options.variant !== undefined) {
+      fail(sourceFile, stage, "variants", `Variant "${options.variant}" requested, but ${sourceFile} declares no variants`, options.variant);
+    }
+  } else {
+    if (options.variant === undefined) {
+      fail(sourceFile, stage, "variants", `Variant is required; valid variants: ${declaredVariants.join(", ")}`);
+    } else if (!declaredVariants.includes(options.variant)) {
+      fail(sourceFile, stage, `variants.${options.variant}`, `Unknown variant "${options.variant}"; valid variants: ${declaredVariants.join(", ")}`, options.variant);
+    } else {
+      activeVariant = options.variant;
+    }
+  }
+  const variantConfig = activeVariant !== undefined ? build.variants?.[activeVariant] : undefined;
+  const variantPrefix = activeVariant !== undefined ? `variants.${activeVariant}` : "";
   const services = structuredClone(build.services) as unknown as Record<string, Record<string,unknown>>;
   const origins = new Map<string,Origin>();
   const envOrigins = new Map<string,Map<string,Origin>>();
@@ -33,7 +53,7 @@ export function resolveBuildStage(build: BuildJson, stage: Environment, sourceFi
     }
     requisiteOrigins.set(name, edges);
   };
-  const applyOverlay = (patches: Record<string,Record<string,unknown>>, overlayStage: Environment, servicesPath: string, isolatedOverlay: boolean) => {
+  const applyOverlay = (patches: Record<string,Record<string,unknown>>, overlayStage: "base"|Environment, servicesPath: string, isolatedOverlay: boolean) => {
     for (const [name, patch] of Object.entries(patches).sort(([a],[b]) => a.localeCompare(b))) {
       const current = services[name];
       const where = `${servicesPath}.${name}`;
@@ -49,16 +69,32 @@ export function resolveBuildStage(build: BuildJson, stage: Environment, sourceFi
   };
   for (const [name, value] of Object.entries(services).sort(([a],[b]) => a.localeCompare(b))) record(name, value, "base", "services");
   layers.push({ stage: "base", services: structuredClone(services), origin: originFor(sourceFile, "services", "base") });
-  for (const overlayStage of stageOverlayChain(stage)) applyOverlay((build[overlayStage]?.services ?? {}) as Record<string,Record<string,unknown>>, overlayStage, `${overlayStage}.services`, false);
+  if (variantConfig?.services) {
+    applyOverlay(variantConfig.services as Record<string, Record<string, unknown>>, "base", `${variantPrefix}.services`, false);
+  }
+  for (const overlayStage of stageOverlayChain(stage)) {
+    applyOverlay((build[overlayStage]?.services ?? {}) as Record<string,Record<string,unknown>>, overlayStage, `${overlayStage}.services`, false);
+  }
+  if (variantConfig) {
+    for (const overlayStage of stageOverlayChain(stage)) {
+      const variantStageServices = variantConfig[overlayStage]?.services;
+      if (variantStageServices) {
+        applyOverlay(variantStageServices as Record<string, Record<string, unknown>>, overlayStage, `${variantPrefix}.${overlayStage}.services`, false);
+      }
+    }
+  }
   if (options.isolated && (stage === "dev" || stage === "test")) {
     const block = build[stage]?.[ISOLATED_OVERLAY_KEY];
     if (block) applyOverlay((block.services ?? {}) as Record<string,Record<string,unknown>>, stage, `${stage}.${ISOLATED_OVERLAY_KEY}.services`, true);
+    const variantBlock = variantConfig?.[stage]?.[ISOLATED_OVERLAY_KEY];
+    if (variantBlock) applyOverlay((variantBlock.services ?? {}) as Record<string,Record<string,unknown>>, stage, `${variantPrefix}.${stage}.${ISOLATED_OVERLAY_KEY}.services`, true);
   }
   for(const deleted of deletedRequisiteTargets)if(!(deleted.target in services))fail(sourceFile,stage,deleted.path,"Unknown requisite target",deleted.target);
   for (const [name, value] of Object.entries(services)) {
     const originPath = origins.get(name)?.configPath ?? `services.${name}`;
     if (name === "tester") {
       if (typeof value.compose !== "string" || typeof value.service !== "string") fail(sourceFile, stage, originPath, "Effective tester requires compose and service");
+      value.requisites ??= {};
       continue;
     }
     const endpoints = (value.endpoints ?? {}) as Record<string, { port?: number; service?: string; primary?: boolean }>;
@@ -76,5 +112,16 @@ export function resolveBuildStage(build: BuildJson, stage: Environment, sourceFi
     value.env ??= {}; if(name === "main") value.buildArgs ??= {}; value.endpoints ??= {}; value.requisites ??= {};
     value.kind = name === "main" ? "main" : "ordinary";
   }
-  return { name: build.name, services: services as unknown as Record<string,EffectiveService|TesterService>, layers, origins, envOrigins, buildArgsOrigins, requisiteOrigins, sourceFile, projectDir: path.dirname(sourceFile) };
+  return {
+    name: build.name,
+    ...(activeVariant !== undefined ? { variant: activeVariant } : {}),
+    services: services as unknown as Record<string,EffectiveService|TesterService>,
+    layers,
+    origins,
+    envOrigins,
+    buildArgsOrigins,
+    requisiteOrigins,
+    sourceFile,
+    projectDir: path.dirname(sourceFile),
+  };
 }

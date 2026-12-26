@@ -1,8 +1,11 @@
+import path from "node:path";
 import pc from "picocolors";
 import { compileEnvironment } from "../../../../core/compileEnvironment.js";
+import { assertSingleVariant } from "../../../../core/config/variants.js";
 import { teardownCompose } from "../../../../core/teardownCompose.js";
 import { ScriptError } from "../../../../errors/ScriptError.js";
 import type { BuilderLifecycle, Environment, ServiceDownOptions } from "../../../../types/index.js";
+import { getBuildJson } from "../../../../utils/getBuildJson.js";
 import { resolveProjectDir } from "../../../../utils/paths.js";
 import { redactYamlSecrets } from "../../../../utils/redactSecrets.js";
 import {
@@ -26,6 +29,17 @@ export async function handleServiceDown(
     );
   }
 
+  let variant = options.variant;
+  try {
+    variant = assertSingleVariant(getBuildJson(projectDir), options.variant, {
+      sourceFile: path.join(projectDir, "build.json"),
+      command: `builder service down ${stage}`,
+    });
+  } catch (error) {
+    if (error instanceof ScriptError) throw error;
+    // Allow recovery teardown when build.json is temporarily invalid.
+  }
+
   currentOutput().log(
     pc.cyan(`\n🧹 Stopping and tearing down service environment [${stage}]...`)
   );
@@ -37,7 +51,7 @@ export async function handleServiceDown(
       else if (stage === "test" || stage === "test-unit") env = "test";
       else if (stage === "test-e2e") env = "e2e";
 
-      const finalYamlConfig = compileEnvironment(env, projectDir);
+      const finalYamlConfig = compileEnvironment(env, projectDir, variant !== undefined ? { variant } : {});
       currentOutput().log(
         pc.yellow("Final merged YAML configuration:\n"),
         redactYamlSecrets(finalYamlConfig)
@@ -48,7 +62,7 @@ export async function handleServiceDown(
   }
 
   // H6: Robust teardown by project name (does not fail when YAML/env files are broken)
-  const runState = readRunState(projectDir);
+  const runState = readRunState(projectDir, variant);
   if (runState && stage !== "test" && runState.stage !== stage) {
     throw new ScriptError(`Saved runtime is for ${runState.stage}; use builder service down ${runState.stage} -C ${projectDir}`);
   }
@@ -57,7 +71,7 @@ export async function handleServiceDown(
   }
   const candidateProjects = runState?.projectName
     ? [runState.projectName]
-    : projectNamesForServiceStage(projectDir, stage);
+    : projectNamesForServiceStage(projectDir, stage, variant);
   const uniqueProjects = Array.from(new Set(candidateProjects));
 
   const isTestStage = stage === "test" || stage === "test-unit" || stage === "test-e2e";
@@ -72,7 +86,7 @@ export async function handleServiceDown(
     });
   }
 
-  clearRunState(projectDir);
+  clearRunState(projectDir, variant);
 
   currentOutput().log(
     pc.green(`✅ Service environment [${stage}] stopped and removed.\n`)

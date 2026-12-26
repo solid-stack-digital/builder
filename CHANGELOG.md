@@ -1,5 +1,20 @@
 # Changelog
 
+## 5.0.0 (source tree; publication not implied)
+
+### Breaking
+
+- Runtime `env` keys colliding with Dockerfile `ARG`s in the active target closure (`closureArgNames ∪ globalFromVarNames`) now fail compilation with `ConfigError` (predefined proxy/`BUILDKIT_*`, platform args, and Builder-injected `PORT` on `main` are exempt).
+- `builder check` and `builder mesh check` now validate dormant ordinary modules across every effective stage and variant (`healthRequired: false`, `prerequisite: false`). Stage compilation continues to materialize only reachable nodes.
+- Valueless Compose `build.args` entries (`["FOO"]` or `{ FOO: null }`) are rejected on `export dockerfile` instead of silently baking empty strings.
+
+### Added
+
+- Generalized `export dockerfile` for ordinary Compose modules (reachable or dormant) and `tester` (standalone and mesh global), targetless Dockerfile support, `${dockerfile}.dockerignore` precedence, and `--json` output (banner-free).
+- Stage-aware service `variants` in `build.json` (`base → variant.base → stage → variant.stage` + isolated overlays), immutable `variant` selection in `mesh.json`, `--variant` CLI support, per-variant project names (`-<variant>`) and run state (`.builder/run.<variant>.state`), and sequential multi-variant `service up test*` runs.
+- `tester.requisites` in `build.json` and `mesh.json` (`<source>.source.<ordinary>`) materialized only in `e2e` with `main`-closure isolation and exact `requirement`/`dependency`/`prerequisite` semantics.
+- `builder service run <service> [stage]` to execute dormant ordinary modules and their transitive requisites in an isolated project without touching `.builder/run*.state`.
+
 ## 4.1.0 (source tree; publication not implied)
 
 ### Added

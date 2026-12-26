@@ -3,8 +3,10 @@ import path from "node:path";
 import { createInterface } from "node:readline/promises";
 import pc from "picocolors";
 import { compileApplicationEnv, serializeApplicationEnv } from "../../../../core/compileApplicationEnv.js";
+import { assertSingleVariant } from "../../../../core/config/variants.js";
 import { ScriptError } from "../../../../errors/ScriptError.js";
 import type { Environment } from "../../../../types/index.js";
+import { getBuildJson } from "../../../../utils/getBuildJson.js";
 import { canonicalPath, resolveProjectDir } from "../../../../utils/paths.js";
 import { currentOutput } from "../../../../core/output/index.js";
 
@@ -13,6 +15,7 @@ const STAGES: Environment[] = ["dev", "prod", "test", "e2e"];
 export interface ExportEnvOptions {
   projectDir?: string | undefined;
   full?: boolean | undefined;
+  variant?: string | undefined;
   silenceWarnings?: boolean | undefined;
   /** Optional prompt adapter for embedding the command or testing interactions. */
   prompt?: ((question: string) => Promise<string>) | undefined;
@@ -24,6 +27,10 @@ export async function handleExportEnv(rawStage?: string, options: ExportEnvOptio
     throw new ScriptError(`Unknown environment stage: "${rawStage}". Supported stages: ${STAGES.join(", ")}`);
   }
   const projectDir = resolveProjectDir(options.projectDir);
+  const variant = assertSingleVariant(getBuildJson(projectDir), options.variant, {
+    sourceFile: path.join(projectDir, "build.json"),
+    command: `builder service export env${stage ? ` ${stage}` : ""}`,
+  });
   const runtimeInputs = new Set(
     STAGES.map(s => canonicalPath(path.join(projectDir, `.env.${s}`))),
   );
@@ -37,9 +44,10 @@ export async function handleExportEnv(rawStage?: string, options: ExportEnvOptio
   const stages = stage === undefined ? STAGES : [stage as Environment];
   // Compile every snapshot before writing, so a chosen filename cannot change
   // the inputs used when compiling a later stage.
+  const compileOpts = { ...options, ...(variant !== undefined ? { variant } : {}) };
   const snapshots = stages.map(stage => ({
     stage,
-    content: serializeApplicationEnv(compileApplicationEnv(stage, projectDir, options)),
+    content: serializeApplicationEnv(compileApplicationEnv(stage, projectDir, compileOpts)),
   }));
   let reader: ReturnType<typeof createInterface> | undefined;
   const ask = async (question: string): Promise<string> => {
@@ -53,7 +61,7 @@ export async function handleExportEnv(rawStage?: string, options: ExportEnvOptio
   const files: string[] = [];
   try {
     for (const snapshot of snapshots) {
-      let filename = path.join(projectDir, `.env.${snapshot.stage}.resolved`);
+      let filename = path.join(projectDir, `.env.${snapshot.stage}${variant !== undefined ? `.${variant}` : ""}.resolved`);
       while (true) {
         let overwrite = false;
         if (existsSync(filename)) {

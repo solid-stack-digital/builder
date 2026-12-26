@@ -4,6 +4,21 @@ import { mainOverlaySchema, ordinaryOverlaySchema, testerOverlaySchema, testerSe
 const identifier = z.string().regex(BUILDER_IDENTIFIER_PATTERN);
 const nonblank = z.string().min(1).refine(value => value.trim().length > 0, "must not be blank");
 const meshRequisites=z.record(z.string().regex(/^(?:source\.)?[a-z][a-z0-9-]*$/),z.union([z.enum(["requirement","dependency","prerequisite"]),z.literal(false)]));
+const meshTesterRequisiteTarget = z.string().regex(/^[a-z][a-z0-9-]*\.source\.(?!(?:main|tester)$)[a-z][a-z0-9-]*$/);
+const meshTesterRequisites = z.record(meshTesterRequisiteTarget, z.enum(["requirement", "dependency", "prerequisite"]));
+const meshTesterRequisiteOverlay = z.record(meshTesterRequisiteTarget, z.union([z.enum(["requirement", "dependency", "prerequisite"]), z.literal(false)]));
+const meshTesterServiceSchema = z.object({
+  compose: nonblank,
+  service: nonblank,
+  env: z.record(z.string(), z.string()).optional(),
+  requisites: meshTesterRequisites.optional(),
+}).strict();
+const meshTesterOverlaySchema = z.object({
+  compose: nonblank.optional(),
+  service: nonblank.optional(),
+  env: z.record(z.string(), z.string()).optional(),
+  requisites: meshTesterRequisiteOverlay.optional(),
+}).strict();
 const meshMainOverlay=mainOverlaySchema.extend({requisites:meshRequisites.optional()}).strict();
 const meshOrdinaryOverlay=ordinaryOverlaySchema.extend({requisites:meshRequisites.optional()}).strict();
 const extendsSchema = z.record(identifier, z.unknown()).superRefine((value, context) => {
@@ -12,7 +27,7 @@ const extendsSchema = z.record(identifier, z.unknown()).superRefine((value, cont
     if (!parsed.success) for (const issue of parsed.error.issues) context.addIssue({ ...issue, path: [key, ...issue.path] });
   }
 });
-export const meshSourceSchema = z.object({ source: nonblank, extends: extendsSchema.optional(), publish: z.array(z.string()).optional() }).strict();
+export const meshSourceSchema = z.object({ source: nonblank, variant: identifier.optional(), extends: extendsSchema.optional(), publish: z.array(z.string()).optional() }).strict();
 export const meshSourceOverlaySchema = meshSourceSchema.partial().strict();
 const services = (overlay: boolean) => z.record(identifier, z.unknown()).superRefine((value, context) => {
   if (!overlay) {
@@ -21,7 +36,7 @@ const services = (overlay: boolean) => z.record(identifier, z.unknown()).superRe
   }
   for (const [key, entry] of Object.entries(value)) {
     if (key === "main") { context.addIssue({ code: "custom", path: [key], message: "main is reserved as a mesh source name" }); continue; }
-    const parsed = (key === "tester" ? overlay ? testerOverlaySchema : testerServiceSchema : overlay ? meshSourceOverlaySchema : meshSourceSchema).safeParse(entry);
+    const parsed = (key === "tester" ? overlay ? meshTesterOverlaySchema : meshTesterServiceSchema : overlay ? meshSourceOverlaySchema : meshSourceSchema).safeParse(entry);
     if (!parsed.success) for (const issue of parsed.error.issues) context.addIssue({ ...issue, path: [key, ...issue.path] });
   }
 });

@@ -6,6 +6,11 @@ export {
 } from "./core/compileEnvironment.js";
 export { compileMeshEnvironment } from "./core/mesh/compileMeshEnvironment.js";
 export { compileApplicationEnv, serializeApplicationEnv } from "./core/compileApplicationEnv.js";
+export {
+  exportDockerfile,
+  type ExportRequest,
+  type ExportResult,
+} from "./core/dockerfile/exportDockerfile.js";
 export { teardownCompose, type TeardownImageRemoval } from "./core/teardownCompose.js";
 export { runCompose } from "./core/runCompose.js";
 export type { PruneOptions } from "./core/dockerPrune.js";

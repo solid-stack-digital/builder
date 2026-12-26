@@ -13,6 +13,10 @@ export const registerDownCommand = (cmd: Command): void => {
       "Remove named volumes declared in the volumes section (test stages always remove ephemeral test volumes)"
     )
     .option(
+      "--variant <name>",
+      "Service variant to tear down"
+    )
+    .option(
       "-C, --project-dir <dir>",
       "Service project directory (defaults to cwd)"
     )
@@ -31,6 +35,7 @@ export const registerDownCommand = (cmd: Command): void => {
           projectDir: options.projectDir,
           volumes: options.volumes,
           debug: options.debug,
+          ...(options.variant !== undefined ? { variant: options.variant } : {}),
         });
         if (exitCode !== 0) {
           throw new CommandExitError(exitCode);

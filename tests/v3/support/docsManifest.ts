@@ -34,6 +34,7 @@ export const currentPages = [
   "docs/migration/v3.1-to-v3.2.md",
   "docs/migration/v3.3-to-v4.0.md",
   "docs/migration/v4.0-to-v4.1.md",
+  "docs/migration/v4.1-to-v5.0.md",
   "docs/recipes/automatic-host-ports.md",
   "docs/recipes/composition-owned-gateway-wiring.md",
   "docs/recipes/dependency-to-dependency-readiness.md",

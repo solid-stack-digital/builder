@@ -11,6 +11,7 @@ export interface RunState {
   stage: string;
   projectDir: string;
   timestamp: string;
+  variant?: string;
   composition?: "service" | "mesh";
   configStage?: "dev" | "prod" | "test" | "e2e";
   workflow?: "dev" | "prod" | "test";
@@ -21,13 +22,18 @@ export interface RunState {
   anonymousVolumeServices?: string[];
 }
 
-export function getRunStatePath(projectDir: string): string {
-  return path.resolve(resolveProjectDir(projectDir), ".builder", "run.state");
+function stateFileName(variant?: string): string {
+  return variant ? `run.${variant}.state` : "run.state";
+}
+
+export function getRunStatePath(projectDir: string, variant?: string): string {
+  return path.resolve(resolveProjectDir(projectDir), ".builder", stateFileName(variant));
 }
 
 export function writeRunState(
   projectDir: string,
-  state: Omit<RunState, "timestamp" | "version">
+  state: Omit<RunState, "timestamp" | "version">,
+  variant?: string
 ): void {
   try {
     const absDir = resolveProjectDir(projectDir);
@@ -35,13 +41,16 @@ export function writeRunState(
     if (!existsSync(builderDir)) {
       mkdirSync(builderDir, { recursive: true });
     }
+    const activeVariant = variant ?? state.variant;
     const fullState: RunState = {
       ...state,
+      ...(activeVariant !== undefined ? { variant: activeVariant } : {}),
       version: 3,
       timestamp: new Date().toISOString(),
     };
-    const target = path.resolve(builderDir, "run.state");
-    const temporary = path.resolve(builderDir, `run.state.${process.pid}.tmp`);
+    const fileName = stateFileName(activeVariant);
+    const target = path.resolve(builderDir, fileName);
+    const temporary = path.resolve(builderDir, `${fileName}.${process.pid}.tmp`);
     try {
       writeFileSync(temporary, JSON.stringify(fullState, null, 2), "utf-8");
       renameSync(temporary, target);
@@ -53,9 +62,9 @@ export function writeRunState(
   }
 }
 
-export function readRunState(projectDir: string): RunState | null {
+export function readRunState(projectDir: string, variant?: string): RunState | null {
   try {
-    const statePath = getRunStatePath(projectDir);
+    const statePath = getRunStatePath(projectDir, variant);
     if (!existsSync(statePath)) return null;
     const content = readFileSync(statePath, "utf-8");
     const value: unknown = JSON.parse(content);
@@ -66,13 +75,13 @@ export function readRunState(projectDir: string): RunState | null {
     if (path.resolve(value.projectDir) !== resolveProjectDir(projectDir)) throw new Error("Saved run state belongs to another project directory");
     return value as RunState;
   } catch (error) {
-    throw new Error(`Cannot read saved Builder run state in ${projectDir}; inspect .builder/run.state before cleanup`, {cause:error});
+    throw new Error(`Cannot read saved Builder run state in ${projectDir}; inspect .builder/${stateFileName(variant)} before cleanup`, {cause:error});
   }
 }
 
-export function clearRunState(projectDir: string): void {
+export function clearRunState(projectDir: string, variant?: string): void {
   try {
-    const statePath = getRunStatePath(projectDir);
+    const statePath = getRunStatePath(projectDir, variant);
     if (existsSync(statePath)) {
       unlinkSync(statePath);
     }
@@ -83,7 +92,8 @@ export function clearRunState(projectDir: string): void {
 
 export function projectNamesForServiceStage(
   projectDir: string,
-  stage: string
+  stage: string,
+  variant?: string
 ): string[] {
   const absDir = resolveProjectDir(projectDir);
   let rawName: string;
@@ -94,26 +104,27 @@ export function projectNamesForServiceStage(
     rawName = path.basename(absDir);
   }
 
+  const options = variant ? { variant } : {};
   const s = stage.toLowerCase();
   if (s === "dev") {
-    return [deriveProjectName(rawName, "dev")];
+    return [deriveProjectName(rawName, "dev", undefined, options)];
   }
   if (s === "prod") {
-    return [deriveProjectName(rawName, "prod")];
+    return [deriveProjectName(rawName, "prod", undefined, options)];
   }
   if (s === "test-unit") {
-    return [deriveProjectName(rawName, "test")];
+    return [deriveProjectName(rawName, "test", undefined, options)];
   }
   if (s === "test-e2e") {
-    return [deriveProjectName(rawName, "e2e")];
+    return [deriveProjectName(rawName, "e2e", undefined, options)];
   }
   if (s === "test") {
     return [
-      deriveProjectName(rawName, "test"),
-      deriveProjectName(rawName, "e2e"),
+      deriveProjectName(rawName, "test", undefined, options),
+      deriveProjectName(rawName, "e2e", undefined, options),
     ];
   }
-  return [deriveProjectName(rawName, s)];
+  return [deriveProjectName(rawName, s, undefined, options)];
 }
 
 export function projectNamesForMeshStage(meshDir: string, stage: string): string[] {

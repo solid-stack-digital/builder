@@ -30,7 +30,9 @@ export function normalizeProjectName(name: string, projectDir?: string): string 
 }
 
 export interface DeriveProjectOptions {
-  hash?: boolean;
+  readonly hash?: boolean;
+  readonly variant?: string;
+  readonly runService?: string;
 }
 
 /**
@@ -40,6 +42,8 @@ export interface DeriveProjectOptions {
  * - 'test'/'test-unit' receives a '-test' suffix.
  * - 'e2e'/'test-e2e' receives an '-e2e' suffix.
  * If projectDir is provided with hash: true, a 7-character directory hash is included.
+ * If variant is provided, '-<variant>' is appended after the base/hash.
+ * If runService is provided, '-run-<runService>' is appended before the stage suffix.
  */
 export function deriveProjectName(
   name: string,
@@ -56,6 +60,14 @@ export function deriveProjectName(
       .digest("hex")
       .slice(0, 7);
     base = `${base}-${hash}`;
+  }
+
+  if (options.variant) {
+    base = `${base}-${normalizeProjectName(options.variant)}`;
+  }
+
+  if (options.runService) {
+    base = `${base}-run-${normalizeProjectName(options.runService)}`;
   }
 
   if (!stage) {
