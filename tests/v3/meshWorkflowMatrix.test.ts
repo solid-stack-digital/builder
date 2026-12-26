@@ -16,8 +16,8 @@ function setup(){const root=fixtureDir("mesh-flow");fs.cpSync("docs/examples/doc
 function fake(trace:string[],unitStatus=0,sourceE2eStatus=0,globalStatus=0):MeshTestRuntimeAdapters {
  const teardown=async(_yaml:string,root:string,options?:{silent?:boolean})=>{trace.push(`${path.basename(root)}:${options?.silent?"preclean":"cleanup"}`);};
  const checkPorts=async()=>{};
- const sourceFinite={compose:async(args:string[],_yaml:string,root:string)=>{trace.push(`${path.basename(root)}:e2e:${args[0]}`);return 0;},inspectRunnerExit:()=>sourceE2eStatus};
- return {source:{unit:{checkPorts,teardown,compose:async(args,_yaml,root)=>{trace.push(`${path.basename(root)}:unit:${args[0]}`);return unitStatus;}},e2e:{checkPorts,teardown,finite:sourceFinite as any}},global:{checkPorts,teardown,finite:{compose:async(args)=>{trace.push(`global:${args[0]}`);return 0;},inspectRunnerExit:()=>globalStatus}}};
+ const sourceFinite={checkPorts,compose:async(args:string[],_yaml:string,root:string)=>{trace.push(`${path.basename(root)}:e2e:${args[0]}`);return 0;},inspectRunnerExit:()=>sourceE2eStatus};
+ return {source:{unit:{checkPorts,teardown,compose:async(args,_yaml,root)=>{trace.push(`${path.basename(root)}:unit:${args[0]}`);return unitStatus;}},e2e:{checkPorts,teardown,finite:sourceFinite as any}},global:{checkPorts,teardown,finite:{checkPorts,compose:async(args)=>{trace.push(`global:${args[0]}`);return 0;},inspectRunnerExit:()=>globalStatus}}};
 }
 afterEach(()=>vi.restoreAllMocks());
 describe("V3 mesh workflow",()=>{
