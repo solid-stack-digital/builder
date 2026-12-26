@@ -80,11 +80,23 @@ export function anonymousVolumes(): Set<string> {
   for (const line of r.stdout.split("\n")) {
     if (!line.trim()) continue;
     const [name = "", labels = ""] = line.split("\t");
-    if (/^[0-9a-f]{64}$/.test(name) && labels.trim() === "") {
+    const isAnonymousLabel =
+      labels.trim() === "" ||
+      labels.split(",").some((entry) => entry.split("=")[0]?.trim() === "com.docker.volume.anonymous");
+    if (/^[0-9a-f]{64}$/.test(name) && isAnonymousLabel) {
       result.add(name);
     }
   }
   return result;
+}
+
+export function imageId(ref: string): string | undefined {
+  const r = spawnSync("docker", ["image", "inspect", ref, "--format", "{{.Id}}"], {
+    encoding: "utf8",
+  });
+  if (r.status !== 0) return undefined;
+  const id = r.stdout.trim();
+  return id.length > 0 ? id : undefined;
 }
 
 export async function cleanupFixtureProjects(
