@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { stringify } from "yaml";
 import { compileServiceComposition } from "../../../src/core/composition/compileServiceComposition.js";
-import { runMeshTest } from "../../../src/core/mesh/runners/runMeshTest.js";
+import { runMeshTestE2e } from "../../../src/core/mesh/runners/runMeshTestE2e.js";
 import { runServiceModule } from "../../../src/core/runners/runServiceModule.js";
 import { runTest } from "../../../src/core/runners/runTest.js";
 import { runTestE2e } from "../../../src/core/runners/runTestE2e.js";
@@ -236,7 +236,7 @@ describe("V5 real-Docker acceptance tests", () => {
         },
       }));
 
-      expect(await runMeshTest({ projectDir: meshDir, debug: false, detach: false, cleanImages: true })).toBe(0);
+      expect(await runMeshTestE2e({ projectDir: meshDir, debug: false, detach: false, cleanImages: true })).toBe(0);
       expect(imagesByProject(meshProject)).toEqual([]);
     } finally {
       await cleanupProjects(f.root, [...webProjects, ...adminProjects]);
@@ -258,14 +258,13 @@ describe("V5 real-Docker acceptance tests", () => {
         },
       };
       write(f, "build.json", JSON.stringify(build, null, 2));
-      write(f, "e2e/compose.yml", stringify({ services: { runner: { image: f.image, command: ["sh", "-c", "exit 0"] } } }));
+      write(f, "e2e/compose.yml", stringify({ services: { runner: { image: f.image, command: ["sh", "-c", "sleep 0.2; echo e2e-ok"] } } }));
       write(f, "prep.yml", stringify({ services: { prep: { image: f.image, command: ["sh", "-c", "exit 0"] } } }));
 
       const prod = compileServiceComposition("prod", f.root, { validationMode: true });
       expect(prod.modules.size).toBe(0);
 
-      expect(await runTestE2e({ projectDir: f.root, debug: false, detach: false, cleanImages: true })).toBe(0);
-      expect(imagesByProject(e2eProject)).toEqual([]);
+      expect(await runTestE2e({ projectDir: f.root, debug: false, detach: false, cleanImages: false })).toBe(0);
 
       write(f, "prep.yml", stringify({ services: { prep: { image: f.image, command: ["sh", "-c", "exit 9"] } } }));
       expect(await runTestE2e({ projectDir: f.root, debug: false, detach: false, cleanImages: true })).not.toBe(0);

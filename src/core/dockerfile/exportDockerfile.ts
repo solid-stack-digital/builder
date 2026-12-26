@@ -235,7 +235,7 @@ function resolveExportBuild(
       }
       if (service === "tester") {
         if (compiled.testerBuild) {
-          return { build: interpolateExportArgs(compiled.testerBuild, projectDir, "tester", interpolate), service, variant };
+          return { build: compiled.testerBuild, service, variant };
         }
         const effective = resolveBuildStage(buildJson, request.stage, sourceFile, {
           ...(variant !== undefined ? { variant } : {}),
@@ -257,7 +257,7 @@ function resolveExportBuild(
       const materialized = compiled.serviceBuilds.get(nodeId(undefined, service));
       if (materialized) {
         return {
-          build: interpolateExportArgs(materialized, projectDir, service, interpolate),
+          build: materialized,
           service,
           variant,
         };
@@ -291,7 +291,7 @@ function resolveExportBuild(
       if (request.source === "tester") {
         if (compiled.testerBuild) {
           return {
-            build: interpolateExportArgs(compiled.testerBuild, projectDir, "tester", effectiveInterpolate),
+            build: compiled.testerBuild,
             service: "tester",
             variant: undefined,
           };
@@ -331,7 +331,7 @@ function resolveExportBuild(
       const materialized = compiled.serviceBuilds.get(nodeId(request.source, service));
       if (materialized) {
         return {
-          build: interpolateExportArgs(materialized, projectDir, service, effectiveInterpolate),
+          build: materialized,
           service,
           variant: sourceVariant,
         };

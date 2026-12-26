@@ -17,17 +17,16 @@ export const registerServiceCommand = (cmd: Command): void => {
   // attach hooks
   service.hook("preAction", async (_thisCommand, actionCommand) => {
     if(actionCommand.name()==="up"){
-      const options=actionCommand.opts(),stageArg=actionCommand.args[0]?.toLowerCase();
-      if(stageArg&&!SERVICE_STAGES.includes(stageArg as typeof SERVICE_STAGES[number]))return;
-      if(stageArg){
-        const projectDir=resolveProjectDir(options.projectDir);
-        const sourceFile=path.join(projectDir,"build.json");
-        const command=`builder service up ${stageArg}`;
-        if(stageArg==="dev"||stageArg==="prod"){
-          assertSingleVariant(getBuildJson(projectDir),options.variant,{sourceFile,command});
-        }else{
-          resolveRequestedVariant(getBuildJson(projectDir),options.variant,"all-or-one",{sourceFile,command});
-        }
+      const options=actionCommand.opts();
+      const stageArg=(actionCommand.args[0]??"dev").toLowerCase();
+      if(!SERVICE_STAGES.includes(stageArg as (typeof SERVICE_STAGES)[number]))return;
+      const projectDir=resolveProjectDir(options.projectDir);
+      const sourceFile=path.join(projectDir,"build.json");
+      const command=`builder service up ${stageArg}`;
+      if(stageArg==="dev"||stageArg==="prod"){
+        assertSingleVariant(getBuildJson(projectDir),options.variant,{sourceFile,command});
+      }else{
+        resolveRequestedVariant(getBuildJson(projectDir),options.variant,"all-or-one",{sourceFile,command});
       }
       if(options.dryRun)return;
     }
