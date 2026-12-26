@@ -8,5 +8,6 @@ export type RunOptions = {
   silenceWarnings?: boolean | undefined;
   full?: boolean | undefined;
   cleanImages?: boolean | undefined;
+  variant?: string | undefined;
 };
 

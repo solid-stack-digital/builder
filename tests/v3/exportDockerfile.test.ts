@@ -583,4 +583,94 @@ describe("Dockerfile export", () => {
       variant: undefined,
     });
   });
+
+  it("[EXP25] CLI export dockerfile --json suppresses banner and emits pure JSON", async () => {
+    const root = writeBasic();
+    const build = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+    build.services.migrate = { compose: "migrate.yml", service: "migrate" };
+    fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+    fs.writeFileSync(path.join(root, "migrate.yml"), "services:\n  migrate:\n    build:\n      context: .\n      dockerfile: Dockerfile.migrate\n");
+    fs.writeFileSync(path.join(root, "Dockerfile.migrate"), "FROM alpine\nCMD [\"echo\", \"ok\"]\n");
+    const out = path.join(root, "out/Dockerfile.migrate");
+    const logs: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => { logs.push(String(msg)); });
+    try {
+      await runCli(["node", "builder", "service", "export", "dockerfile", "prod", "--service", "migrate", "--out", out, "--json", "-C", root]);
+      expect(logs).toHaveLength(1);
+      const parsed = JSON.parse(logs[0]!);
+      expect(parsed).toEqual({
+        context: ".",
+        dockerfile: out,
+        dockerignore: null,
+        stage: "prod",
+        service: "migrate",
+        variant: null,
+      });
+    } finally {
+      spy.mockRestore();
+    }
+
+    const meshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "builder-v5-exp25-"));
+    try {
+      const apiDir = path.join(meshRoot, "api");
+      fs.mkdirSync(apiDir, { recursive: true });
+      fs.writeFileSync(path.join(apiDir, "build.json"), fs.readFileSync(path.join(root, "build.json"), "utf8"));
+      fs.writeFileSync(path.join(apiDir, "Dockerfile"), SRC);
+      fs.writeFileSync(path.join(apiDir, "e2e/compose.yml").replace("e2e/compose.yml", "tester.yml"), "services:\n  tester:\n    image: alpine\n");
+      fs.mkdirSync(path.join(apiDir, "e2e"), { recursive: true });
+      fs.writeFileSync(path.join(apiDir, "e2e/compose.yml"), "services:\n  runner:\n    image: alpine\n");
+      fs.writeFileSync(path.join(meshRoot, "tester.yml"), "services:\n  tester:\n    build:\n      context: .\n      dockerfile: Dockerfile.tester\n");
+      fs.writeFileSync(path.join(meshRoot, "Dockerfile.tester"), "FROM alpine\nCMD [\"echo\", \"ok\"]\n");
+      fs.writeFileSync(path.join(meshRoot, "mesh.json"), JSON.stringify({
+        name: "m",
+        services: { api: { source: "./api" }, tester: { compose: "tester.yml", service: "tester" } },
+      }));
+      const meshOut = path.join(meshRoot, "out/Dockerfile.tester");
+      const meshLogs: string[] = [];
+      const spy2 = vi.spyOn(console, "log").mockImplementation((msg: unknown) => { meshLogs.push(String(msg)); });
+      try {
+        await runCli(["node", "builder", "mesh", "export", "dockerfile", "tester", "e2e", "--out", meshOut, "--json", "-C", meshRoot]);
+        expect(meshLogs).toHaveLength(1);
+        expect(JSON.parse(meshLogs[0]!)).toEqual({
+          context: ".",
+          dockerfile: meshOut,
+          dockerignore: null,
+          stage: "e2e",
+          service: "tester",
+          variant: null,
+        });
+      } finally {
+        spy2.mockRestore();
+      }
+    } finally {
+      fs.rmSync(meshRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("[EXP26] CLI rejects mesh tester with --service and export dockerfile with --silent", async () => {
+    const root = writeBasic();
+    await expect(
+      runCli(["node", "builder", "service", "export", "dockerfile", "prod", "--service", "migrate", "--out", path.join(root, "out/df"), "--silent", "-C", root]),
+    ).rejects.toThrow(/--silent and --logfile cannot be used with export dockerfile/);
+
+    const meshRoot = fs.mkdtempSync(path.join(os.tmpdir(), "builder-v5-exp26-"));
+    try {
+      const apiDir = path.join(meshRoot, "api");
+      fs.mkdirSync(path.join(apiDir, "e2e"), { recursive: true });
+      fs.writeFileSync(path.join(apiDir, "build.json"), fs.readFileSync(path.join(root, "build.json"), "utf8"));
+      fs.writeFileSync(path.join(apiDir, "Dockerfile"), SRC);
+      fs.writeFileSync(path.join(apiDir, "e2e/compose.yml"), "services:\n  runner:\n    image: alpine\n");
+      fs.writeFileSync(path.join(meshRoot, "tester.yml"), "services:\n  tester:\n    build:\n      context: .\n      dockerfile: Dockerfile.tester\n");
+      fs.writeFileSync(path.join(meshRoot, "Dockerfile.tester"), "FROM alpine\nCMD [\"echo\", \"ok\"]\n");
+      fs.writeFileSync(path.join(meshRoot, "mesh.json"), JSON.stringify({
+        name: "m",
+        services: { api: { source: "./api" }, tester: { compose: "tester.yml", service: "tester" } },
+      }));
+      await expect(
+        runCli(["node", "builder", "mesh", "export", "dockerfile", "tester", "e2e", "--service", "foo", "--out", path.join(meshRoot, "out/df"), "-C", meshRoot]),
+      ).rejects.toThrow(/Cannot combine mesh source "tester" with --service/);
+    } finally {
+      fs.rmSync(meshRoot, { recursive: true, force: true });
+    }
+  });
 });

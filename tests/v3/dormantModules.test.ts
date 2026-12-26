@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { stringify } from "yaml";
+import { runCli } from "../../src/cli.js";
+import { runServiceModule } from "../../src/core/runners/runServiceModule.js";
+import { readRunState } from "../../src/utils/runState.js";
 import type { BuildJson, OrdinaryService, RequisiteKind } from "../../src/types/index.js";
 import { resolveBuildStage } from "../../src/core/config/resolveBuildStage.js";
 import { buildDeclaredGraph, selectReachableGraph } from "../../src/core/config/serviceGraph.js";
@@ -321,6 +324,139 @@ describe("V5 dormant modules graph semantics", () => {
       mesh.services.api.source = "./api";
       fs.writeFileSync(path.join(meshDir, "mesh.json"), JSON.stringify(mesh));
       expect(() => checkMeshServices(mesh, meshDir, () => {})).toThrow(/missing\.yml|ENOENT|does not exist/i);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  function setupRunFixture(prefix: string) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), `builder-v5-${prefix}-`));
+    const build = basicBuild();
+    build.name = "svc";
+    build.services.db = { compose: "db.yml", service: "db" } as OrdinaryService;
+    build.services.migrate = { compose: "migrate.yml", service: "migrate", requisites: { db: "dependency" } } as OrdinaryService;
+    fs.mkdirSync(path.join(root, "e2e"), { recursive: true });
+    fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+    fs.writeFileSync(path.join(root, "Dockerfile"), MAIN_DF);
+    fs.writeFileSync(path.join(root, "e2e/compose.yml"), stringify({ services: { runner: { image: "alpine" } } }));
+    fs.writeFileSync(path.join(root, "db.yml"), stringify({ services: { db: { image: "alpine", healthcheck: { test: ["CMD", "true"] } } } }));
+    fs.writeFileSync(path.join(root, "migrate.yml"), stringify({ services: { migrate: { image: "alpine" } } }));
+    return root;
+  }
+
+  it("[DRM10] runServiceModule builds/pulls, checks health, streams logs, propagates exit, dumps others", async () => {
+    const root = setupRunFixture("drm10");
+    try {
+      for (const expectedExit of [0, 7]) {
+        const calls: string[][] = [];
+        const follow = vi.fn(() => ({ stop: async () => 0, done: Promise.resolve(0) }));
+        const teardown = vi.fn(async () => {});
+        const status = await runServiceModule(
+          { service: "migrate", stage: "prod", projectDir: root, debug: false },
+          {
+            compose: vi.fn(async (args: string[]) => { calls.push(args); return 0; }),
+            teardown,
+            inspectExit: () => expectedExit,
+            inspectImage: () => ({ Config: {} }),
+            checkPorts: vi.fn(async () => {}),
+            follow,
+          },
+        );
+        expect(status).toBe(expectedExit);
+        expect(follow).toHaveBeenCalledTimes(1);
+        expect(calls.some(c => c[0] === "wait")).toBe(true);
+        expect(calls.some(c => c[0] === "logs")).toBe(true);
+        expect(teardown).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[DRM11] runServiceModule respects lifecycle volume rules, cleanImages, and never touches run.state", async () => {
+    const root = setupRunFixture("drm11");
+    try {
+      const seenOpts: Array<{ removeVolumes?: boolean; removeImages?: string; pruneDanglingLifecycle?: string }> = [];
+      const seenProjects: string[] = [];
+      await runServiceModule(
+        { service: "migrate", stage: "prod", projectDir: root, debug: false, cleanImages: true },
+        {
+          compose: vi.fn(async (_args: string[], yaml: string) => {
+            if (yaml.includes("name: svc-run-migrate-prod")) seenProjects.push("svc-run-migrate-prod");
+            return 0;
+          }),
+          teardown: vi.fn(async (_yaml: string, _dir: string, opts) => {
+            if (!opts?.silent) seenOpts.push(opts ?? {});
+          }),
+          inspectExit: () => 0,
+          inspectImage: () => ({ Config: {} }),
+          checkPorts: vi.fn(async () => {}),
+          follow: () => ({ stop: async () => 0, done: Promise.resolve(0) }),
+        },
+      );
+      expect(seenProjects.length).toBeGreaterThan(0);
+      expect(seenOpts[0]).toMatchObject({ removeVolumes: false, removeImages: "local", pruneDanglingLifecycle: "prod" });
+      expect(readRunState(root)).toBeNull();
+
+      seenOpts.length = 0;
+      await runServiceModule(
+        { service: "migrate", stage: "e2e", projectDir: root, debug: false },
+        {
+          compose: vi.fn(async () => 0),
+          teardown: vi.fn(async (_yaml: string, _dir: string, opts) => {
+            if (!opts?.silent) seenOpts.push(opts ?? {});
+          }),
+          inspectExit: () => 0,
+          inspectImage: () => ({ Config: {} }),
+          checkPorts: vi.fn(async () => {}),
+          follow: () => ({ stop: async () => 0, done: Promise.resolve(0) }),
+        },
+      );
+      expect(seenOpts[0]).toMatchObject({ removeVolumes: true, pruneDanglingLifecycle: "test" });
+      expect(seenOpts[0]?.removeImages).toBeUndefined();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[DRM12] CLI service run defaults stage to prod and rejects main, tester, unknown stage", async () => {
+    const root = setupRunFixture("drm12");
+    try {
+      await expect(runCli(["node", "builder", "service", "run", "migrate", "--dry-run", "-C", root])).resolves.toBeUndefined();
+      await expect(runCli(["node", "builder", "service", "run", "main", "--dry-run", "-C", root])).rejects.toThrow(/cannot target "main"/);
+      await expect(runCli(["node", "builder", "service", "run", "tester", "--dry-run", "-C", root])).rejects.toThrow(/cannot target "tester"/);
+      await expect(runCli(["node", "builder", "service", "run", "migrate", "bogus", "--dry-run", "-C", root])).rejects.toThrow();
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[DRM13] CLI service run --dry-run works with --silent and --logfile", async () => {
+    const root = setupRunFixture("drm13");
+    const logDir = path.join(root, "logs");
+    const chunks: string[] = [];
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation(((chunk: string | Uint8Array) => {
+      chunks.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write);
+    try {
+      await runCli(["node", "builder", "service", "run", "migrate", "--dry-run", "--silent", "-C", root]);
+      expect(chunks.join("").trim()).toBe("success");
+      await runCli(["node", "builder", "service", "run", "migrate", "--dry-run", "--logfile", logDir, "-C", root]);
+      expect(fs.readdirSync(logDir).length).toBeGreaterThan(0);
+    } finally {
+      spy.mockRestore();
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[DRM14] CLI service run --dry-run --debug rejected with --silent or --logfile", async () => {
+    const root = setupRunFixture("drm14");
+    try {
+      await expect(runCli(["node", "builder", "service", "run", "migrate", "--dry-run", "--debug", "--silent", "-C", root]))
+        .rejects.toThrow(/--silent and --logfile cannot be used with --dry-run --debug/);
+      await expect(runCli(["node", "builder", "service", "run", "migrate", "--dry-run", "--debug", "--logfile", path.join(root, "logs"), "-C", root]))
+        .rejects.toThrow(/--silent and --logfile cannot be used with --dry-run --debug/);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

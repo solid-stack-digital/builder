@@ -15,13 +15,14 @@ import { teardownCompose } from "../teardownCompose.js";
 import { currentOutput } from "../output/index.js";
 export interface LongLivedAdapters { compose?:typeof runCompose; teardown?:typeof teardownCompose; checkPorts?:typeof checkHostPortCollisions; inspectImage?:InspectImage }
 export async function runLongLived(stage:"dev"|"prod",projectDir:string,options:RunOptions|MeshRunOptions,compile:(validationMode:boolean)=>CompiledComposition,composition:"service"|"mesh",adapters:LongLivedAdapters={}):Promise<number> {
+  const variant = "variant" in options ? options.variant : undefined;
   const compiled=compile(Boolean(options.dryRun)),yaml=stringify(compiled.compose);
   if(options.debug)currentOutput().log(redactYamlSecrets(yaml));
   if(options.dryRun)return 0;
   await (adapters.checkPorts??checkHostPortCollisions)(extractHostPorts(yaml));
   persistHostPortAllocations(projectDir,compiled.allocations);
   try {
-    writeRunState(projectDir,{projectName:compiled.projectName,stage,configStage:stage,workflow:stage,composition,projectDir,runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:[],allocatedEndpointKeys:[...compiled.allocations.keys()],anonymousVolumeServices:anonymousVolumeServices(compiled.compose.services)});
+    writeRunState(projectDir,{projectName:compiled.projectName,stage,configStage:stage,workflow:stage,composition,projectDir,...(variant!==undefined?{variant}:{}),runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:[],allocatedEndpointKeys:[...compiled.allocations.keys()],anonymousVolumeServices:anonymousVolumeServices(compiled.compose.services)},variant);
   } catch (error) {
     removeHostPortAllocations(projectDir,[...compiled.allocations.keys()]);
     throw error;
@@ -52,6 +53,6 @@ export async function runLongLived(stage:"dev"|"prod",projectDir:string,options:
     if(options.detach&&succeeded)return;
     await (adapters.teardown??teardownCompose)(yaml,projectDir,{removeVolumes:false,pruneDanglingLifecycle:stage});
     removeHostPortAllocations(projectDir,[...compiled.allocations.keys()]);
-    clearRunState(projectDir);
+    clearRunState(projectDir,variant);
   });
 }

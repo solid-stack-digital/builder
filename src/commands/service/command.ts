@@ -5,6 +5,7 @@ import { checkComposeAvailability, checkDependencies } from "../../utils/checkDe
 import { resolveProjectDir } from "../../utils/paths.js";
 import { registerDownCommand } from "./commands/down/command.js";
 import { registerUpCommand } from "./commands/up/command.js";
+import { registerRunCommand } from "./commands/run/command.js";
 import { registerExportCommand } from "./commands/export/command.js";
 
 export const registerServiceCommand = (cmd: Command): void => {
@@ -15,6 +16,12 @@ export const registerServiceCommand = (cmd: Command): void => {
     if(actionCommand.name()==="up"){
       const options=actionCommand.opts(),stageArg=actionCommand.args[0]?.toLowerCase();
       if(options.dryRun||(stageArg&&!SERVICE_STAGES.includes(stageArg as any)))return;
+    }
+    if (actionCommand.name() === "run") {
+      const options = actionCommand.opts();
+      if (options.dryRun) return;
+      checkDependencies();
+      return;
     }
     if (actionCommand.name() === "env" && actionCommand.parent?.name() === "export") {
       checkComposeAvailability();
@@ -28,18 +35,19 @@ export const registerServiceCommand = (cmd: Command): void => {
 
     if (actionCommand.name() === "up") {
       const options = actionCommand.opts();
-      const stageArg = actionCommand.args[0]?.toLowerCase();
-
       const projectDir = resolveProjectDir(options.projectDir);
 
       if (!options.skipChecks) {
-        checkInfra(projectDir);
+        checkInfra(projectDir, {}, options.variant !== undefined ? { variant: options.variant } : {});
       }
     }
   });
 
   // attach up command
   registerUpCommand(service);
+
+  // attach run command
+  registerRunCommand(service);
 
   // attach down command
   registerDownCommand(service);

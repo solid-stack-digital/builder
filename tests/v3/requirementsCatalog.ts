@@ -162,6 +162,10 @@ export function buildV3Catalog():V3Case[]{
     ["VAR08","runState helpers isolate per-variant .builder/run.<variant>.state files","projectNamesForServiceStage includes active variant"],
     ["VAR09","buildJsonSchema and meshSchema accept tester.requisites with strict target patterns","Mesh rejects main, tester, and bare source targets"],
     ["VAR10","resolveBuildStage tracks tester.requisites origins and validates false deletions","Unknown deleted tester requisite fails"],
+    ["VAR11","runTest on multi-variant service loops sorted variants and stops on first failure","Passing variant runs only chosen variant"],
+    ["VAR12","runMeshServiceTests passes per-entry variant to runTest and mesh down tears down both","Same source with distinct variants handled independently"],
+    ["VAR13","CLI variant enforcement on service up, down, export env, and export dockerfile","Exit code 2 when missing/unknown; export env defaults to .env.<stage>.<v>.resolved"],
+    ["VAR14","builder check validates all variants or single --variant","Exit code 2 on unknown variant or when no variants declared"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5 service variants and tester.requisites config",expected:expected!});
   for(const [id,setup,expected] of [
     ["DRM01","selectReachableGraph gates tester.requisites on includeTester","Marks testerOnly separately from mainReachable"],
@@ -173,6 +177,11 @@ export function buildV3Catalog():V3Case[]{
     ["DRM07","compileMeshComposition wires mesh tester.requisites in e2e","dev and prod omit mesh testerOnly modules"],
     ["DRM08","compileServiceComposition supports rootService for service run","Isolates root projectName and rejects restart policy, main, tester, unknown"],
     ["DRM09","checkInfra and checkMesh validate dormant modules while stage compilation keeps V3 reachability","Dormant Compose defects fail check without materializing in prod"],
+    ["DRM10","runServiceModule builds/pulls, checks health, streams logs, propagates exit, dumps others","Propagates exit 0 and 7 with clean teardown"],
+    ["DRM11","runServiceModule respects lifecycle volume rules, cleanImages, and never touches run.state","dev/prod preserve named volumes; test/e2e remove volumes"],
+    ["DRM12","CLI service run defaults stage to prod and rejects main, tester, unknown stage","Exit code 2 on invalid targets; supports --dry-run, --debug, --variant, --clean-images"],
+    ["DRM13","CLI service run --dry-run works with --silent and --logfile","Prints success and writes log"],
+    ["DRM14","CLI service run --dry-run --debug rejected with --silent or --logfile","Exit code 2"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5 dormant modules graph semantics",expected:expected!});
   for(const [id,setup,expected] of [
     ["COL01","main build.json env colliding with Dockerfile ARG in target closure","ConfigError names key, env origin, and target"],
@@ -193,6 +202,8 @@ export function buildV3Catalog():V3Case[]{
     ["EXP22",".dockerignore lookup prefers ${dockerfile}.dockerignore over <context>/.dockerignore","Removes stale generated .dockerignore when absent"],
     ["EXP23","Non-main export does not require ARG EXEC_MODE or INFRA_MODE","Succeeds with only module ARGs"],
     ["EXP24","exportDockerfile returns { dockerfile, context, dockerignore, stage, service, variant }","Includes accurate metadata"],
+    ["EXP25","CLI export dockerfile --json suppresses banner and emits pure JSON","stdout parses cleanly with JSON.parse"],
+    ["EXP26","CLI rejects mesh tester with --service and export dockerfile with --silent","Exit code 2"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5 generalized Dockerfile export",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");

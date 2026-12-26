@@ -18,17 +18,24 @@ import {
 } from "../../../../utils/runState.js";
 import { currentOutput } from "../../../../core/output/index.js";
 
-function rootServiceDirsForCleanup(meshDir: string): string[] {
+function rootServiceEntriesForCleanup(meshDir: string): Array<{ readonly dir: string; readonly variant?: string }> {
   try {
     const mesh = getMeshJson(meshDir);
-    const dirs = Object.entries(mesh.services)
-      .sort(([a], [b]) => a.localeCompare(b))
-      .filter(([name]) => name !== "tester")
-      .map(([name, service]) => resolveInsideProject(meshDir, (service as {source:string}).source, {
+    const seen = new Set<string>();
+    const result: Array<{ readonly dir: string; readonly variant?: string }> = [];
+    for (const [name, service] of Object.entries(mesh.services).sort(([a], [b]) => a.localeCompare(b))) {
+      if (name === "tester") continue;
+      const entry = service as { source: string; variant?: string };
+      const dir = resolveInsideProject(meshDir, entry.source, {
         sourceFile: path.join(meshDir, "mesh.json"),
         configPath: `services.${name}.source`,
-      }));
-    return [...new Set(dirs)];
+      });
+      const key = `${dir}\0${entry.variant ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      result.push({ dir, ...(entry.variant !== undefined ? { variant: entry.variant } : {}) });
+    }
+    return result;
   } catch {
     // Do not parse legacy config with a permissive fallback.
     // Invalid config can still be recovered at the mesh root by saved state.
@@ -82,9 +89,10 @@ export async function handleMeshDown(
   }
 
   if (stage === "test") {
-    for (const serviceDir of rootServiceDirsForCleanup(meshDir)) {
+    for (const entry of rootServiceEntriesForCleanup(meshDir)) {
       const status = await handleServiceDown("test", {
-        projectDir: serviceDir,
+        projectDir: entry.dir,
+        ...(entry.variant !== undefined ? { variant: entry.variant } : {}),
         volumes: Boolean(options.volumes),
         debug: Boolean(options.debug),
       });

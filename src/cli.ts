@@ -113,7 +113,8 @@ export async function runCli(argv: string[] = process.argv): Promise<void> {
     (arg) => arg === "-h" || arg === "--help" || arg === "-V" || arg === "--version"
   );
   const isQuiet = argv.some((arg) => arg === "--silent" || arg === "--logfile" || arg.startsWith("--logfile="));
-  if (!isHelpOrVersion && !isQuiet && argv.length > 2) {
+  const isJsonOutput = argv.includes("--json");
+  if (!isHelpOrVersion && !isQuiet && !isJsonOutput && argv.length > 2) {
     currentOutput().log(pc.dim(`builder v${version}`));
   }
 

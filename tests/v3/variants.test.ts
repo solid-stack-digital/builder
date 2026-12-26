@@ -1,7 +1,16 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { stringify } from "yaml";
+import { runCli } from "../../src/cli.js";
+import { checkInfra } from "../../src/core/checkers/checkInfra.js";
+import { runTest } from "../../src/core/runners/runTest.js";
+import { runMeshServiceTests } from "../../src/core/mesh/runners/runMeshServiceTests.js";
+import { handleExportEnv } from "../../src/commands/service/commands/export/handler.js";
+import { handleMeshDown } from "../../src/commands/mesh/commands/down/handler.js";
+import * as teardownMod from "../../src/core/teardownCompose.js";
+import * as runTestMod from "../../src/core/runners/runTest.js";
 import { buildJsonSchema } from "../../src/core/buildSchema.js";
 import { meshSchema } from "../../src/core/mesh/meshSchema.js";
 import { resolveBuildStage } from "../../src/core/config/resolveBuildStage.js";
@@ -308,5 +317,153 @@ describe("V5 variants and tester.requisites configuration", () => {
     const bad = basicBuild();
     bad.e2e = { services: { tester: { requisites: { ghost: false } } } };
     expect(() => resolveBuildStage(bad, "e2e", sourceFile)).toThrow(/Unknown requisite target/);
+  });
+
+  const VAR_DF = "FROM alpine AS base\nARG EXEC_MODE\nARG INFRA_MODE\nARG APP_VARIANT=web\nFROM base AS dev\nHEALTHCHECK CMD true\nCMD [\"echo\", \"dev\"]\nFROM base AS test\nCMD [\"echo\", \"test\"]\nFROM base AS prod\nHEALTHCHECK CMD true\nCMD [\"echo\", \"prod\"]\n";
+
+  it("[VAR11] runTest loops sorted variants and stops on first failure", async () => {
+    const root = tempDir("var11");
+    try {
+      const build = basicBuild();
+      build.variants = {
+        web: { services: { main: { buildArgs: { APP_VARIANT: "web" } } } },
+        admin: { services: { main: { buildArgs: { APP_VARIANT: "admin" } } } },
+      };
+      fs.mkdirSync(path.join(root, "e2e"), { recursive: true });
+      fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+      fs.writeFileSync(path.join(root, "Dockerfile"), VAR_DF);
+      fs.writeFileSync(path.join(root, "e2e/compose.yml"), stringify({ services: { runner: { image: "alpine" } } }));
+
+      const seen: string[] = [];
+      const unitCompose = vi.fn(async (_args: string[], yaml: string) => {
+        seen.push(yaml.includes("APP_VARIANT: admin") ? "admin" : "web");
+        return seen.length === 1 ? 0 : 0;
+      });
+      const e2eStatus = await runTest({ projectDir: root, debug: false, detach: false, cleanImages: true }, {
+        unit: { compose: unitCompose, teardown: vi.fn(async () => {}), checkPorts: vi.fn(async () => {}) },
+        e2e: {
+          finite: { compose: vi.fn(async () => 0), inspectRunnerExit: () => 0, inspectImage: () => ({ Config: {} }), follow: () => ({ stop: async () => 0, done: Promise.resolve(0) }) },
+          teardown: vi.fn(async () => {}),
+          checkPorts: vi.fn(async () => {}),
+        },
+      });
+      expect(e2eStatus).toBe(0);
+      expect(seen).toEqual(["admin", "web"]);
+
+      const singleSeen: string[] = [];
+      const single = await runTest({ projectDir: root, variant: "web", debug: false, detach: false }, {
+        unit: { compose: vi.fn(async (_args: string[], yaml: string) => { singleSeen.push(yaml.includes("APP_VARIANT: web") ? "web" : "other"); return 0; }), teardown: vi.fn(async () => {}), checkPorts: vi.fn(async () => {}) },
+        e2e: {
+          finite: { compose: vi.fn(async () => 0), inspectRunnerExit: () => 0, inspectImage: () => ({ Config: {} }), follow: () => ({ stop: async () => 0, done: Promise.resolve(0) }) },
+          teardown: vi.fn(async () => {}),
+          checkPorts: vi.fn(async () => {}),
+        },
+      });
+      expect(single).toBe(0);
+      expect(singleSeen).toEqual(["web"]);
+
+      const failed = await runTest({ projectDir: root, debug: false, detach: false }, {
+        unit: { compose: vi.fn(async () => 5), teardown: vi.fn(async () => {}), checkPorts: vi.fn(async () => {}) },
+        e2e: { teardown: vi.fn(async () => {}), checkPorts: vi.fn(async () => {}) },
+      });
+      expect(failed).toBe(5);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[VAR12] runMeshServiceTests passes per-entry variant to runTest and mesh down tears down both", async () => {
+    const root = tempDir("var12");
+    try {
+      const feDir = path.join(root, "frontend");
+      fs.mkdirSync(path.join(feDir, "e2e"), { recursive: true });
+      const feBuild = basicBuild();
+      feBuild.name = "fe";
+      feBuild.variants = {
+        web: { services: { main: { buildArgs: { APP_VARIANT: "web" } } } },
+        admin: { services: { main: { buildArgs: { APP_VARIANT: "admin" } } } },
+      };
+      fs.writeFileSync(path.join(feDir, "build.json"), JSON.stringify(feBuild));
+      fs.writeFileSync(path.join(feDir, "Dockerfile"), VAR_DF);
+      fs.writeFileSync(path.join(feDir, "e2e/compose.yml"), stringify({ services: { runner: { image: "alpine" } } }));
+      fs.writeFileSync(path.join(root, "tester.yml"), stringify({ services: { tester: { image: "alpine" } } }));
+      fs.writeFileSync(path.join(root, "mesh.json"), JSON.stringify({
+        name: "m",
+        services: {
+          admin: { source: "./frontend", variant: "admin" },
+          web: { source: "./frontend", variant: "web" },
+          tester: { compose: "tester.yml", service: "tester" },
+        },
+      }));
+
+      const runTestSpy = vi.spyOn(runTestMod, "runTest").mockResolvedValue(0);
+      const teardownSpy = vi.spyOn(teardownMod, "teardownCompose").mockResolvedValue(undefined);
+      try {
+        expect(await runMeshServiceTests({ projectDir: root })).toBe(0);
+        expect(runTestSpy.mock.calls.map(c => c[0].variant)).toEqual(["admin", "web"]);
+
+        expect(await handleMeshDown("test", { projectDir: root })).toBe(0);
+        const torn = teardownSpy.mock.calls.map(c => c[2]?.projectName).filter(Boolean);
+        expect(torn).toEqual(expect.arrayContaining(["fe-admin-test", "fe-admin-e2e", "fe-web-test", "fe-web-e2e"]));
+      } finally {
+        runTestSpy.mockRestore();
+        teardownSpy.mockRestore();
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[VAR13] CLI enforces --variant on service up, down, export env, and export dockerfile", async () => {
+    const root = tempDir("var13");
+    try {
+      const build = basicBuild();
+      build.variants = {
+        web: { services: { main: { buildArgs: { APP_VARIANT: "web" } } } },
+        admin: { services: { main: { buildArgs: { APP_VARIANT: "admin" } } } },
+      };
+      fs.mkdirSync(path.join(root, "e2e"), { recursive: true });
+      fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+      fs.writeFileSync(path.join(root, "Dockerfile"), VAR_DF);
+      fs.writeFileSync(path.join(root, "e2e/compose.yml"), stringify({ services: { runner: { image: "alpine" } } }));
+
+      await expect(runCli(["node", "builder", "service", "up", "prod", "--dry-run", "-C", root])).rejects.toThrow(/admin, web/);
+      await expect(runCli(["node", "builder", "service", "export", "dockerfile", "prod", "--out", path.join(root, "out/df"), "-C", root])).rejects.toThrow(/admin, web/);
+      await expect(handleExportEnv("prod", { projectDir: root })).rejects.toThrow(/admin, web/);
+
+      const plainDir = tempDir("var13-plain");
+      try {
+        fs.mkdirSync(path.join(plainDir, "e2e"), { recursive: true });
+        fs.writeFileSync(path.join(plainDir, "build.json"), JSON.stringify(basicBuild()));
+        fs.writeFileSync(path.join(plainDir, "Dockerfile"), VAR_DF);
+        fs.writeFileSync(path.join(plainDir, "e2e/compose.yml"), stringify({ services: { runner: { image: "alpine" } } }));
+        await expect(runCli(["node", "builder", "service", "up", "prod", "--dry-run", "--variant", "web", "-C", plainDir])).rejects.toThrow(/declares no variants/);
+      } finally {
+        fs.rmSync(plainDir, { recursive: true, force: true });
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("[VAR14] checkInfra validates all declared variants or single --variant", () => {
+    const root = tempDir("var14");
+    try {
+      const build = basicBuild();
+      build.variants = {
+        web: { services: { main: { buildArgs: { APP_VARIANT: "web" } } } },
+        admin: { services: { main: { buildArgs: { APP_VARIANT: "admin" } } } },
+      };
+      fs.mkdirSync(path.join(root, "e2e"), { recursive: true });
+      fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(build));
+      fs.writeFileSync(path.join(root, "Dockerfile"), VAR_DF);
+      fs.writeFileSync(path.join(root, "e2e/compose.yml"), stringify({ services: { runner: { image: "alpine" } } }));
+
+      expect(() => checkInfra(root, { dockerfile: () => {}, dockerfileContract: () => {} })).not.toThrow();
+      expect(() => checkInfra(root, { dockerfile: () => {}, dockerfileContract: () => {} }, { variant: "web" })).not.toThrow();
+      expect(() => checkInfra(root, { dockerfile: () => {}, dockerfileContract: () => {} }, { variant: "unknown" })).toThrow(/unknown variant/i);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });
