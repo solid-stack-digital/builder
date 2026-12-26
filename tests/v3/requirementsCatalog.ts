@@ -151,6 +151,25 @@ export function buildV3Catalog():V3Case[]{
     ["CLN14","Real Docker E2E test cleanup and --clean-images","Removes anonymous volumes, prunes dangling test images on rebuild, and removes local images with --clean-images"],
     ["CLN15","Real Docker builder prune --lifecycle test --images --volumes","Removes test images while preserving dev images"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify automatic Docker cleanup and scoped prune",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["VAR01","buildJsonSchema accepts flat and stage-aware variants and rejects invalid forms","Schema and generated JSON Schema stay in sync"],
+    ["VAR02","resolveBuildStage merges base, variant.base, stage, variant.stage, and isolated overlays","Origins track variant layer paths accurately"],
+    ["VAR03","resolveBuildStage rejects immutable compose override, unknown deletions, and missing/unknown variant","Fails fast with ConfigError"],
+    ["VAR04","resolveRequestedVariant and assertSingleVariant enforce required vs all-or-one policies","Exit code 2 with sorted valid variants list"],
+    ["VAR05","meshSchema accepts variant on sources and resolveMeshStage enforces immutability","Mutating variant in mesh stage overlay fails"],
+    ["VAR06","loadMeshSources validates source variant presence, existence, and absence","Same source mounted twice with distinct variants succeeds"],
+    ["VAR07","deriveProjectName appends -<variant> and -run-<service> cleanly","Unchanged when neither option is set"],
+    ["VAR08","runState helpers isolate per-variant .builder/run.<variant>.state files","projectNamesForServiceStage includes active variant"],
+    ["VAR09","buildJsonSchema and meshSchema accept tester.requisites with strict target patterns","Mesh rejects main, tester, and bare source targets"],
+    ["VAR10","resolveBuildStage tracks tester.requisites origins and validates false deletions","Unknown deleted tester requisite fails"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify v5 service variants and tester.requisites config",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["DRM01","selectReachableGraph gates tester.requisites on includeTester","Marks testerOnly separately from mainReachable"],
+    ["DRM02","main closure excludes testerOnly nodes in e2e","testerOnly nodes keep their own transitive closures"],
+    ["DRM03","selectReachableGraph detects conflicts and cycles involving tester.requisites","Throws ConfigError across combined graph"],
+    ["DRM04","selectReachableGraph supports ordinary module as sole root","Omits main unless referenced and forbids main as prerequisite"],
+    ["DRM05","mesh tester.requisites resolves <source>.source.<ordinary>","Fails on missing ordinary service and omits when includeTester is false"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify v5 dormant modules graph semantics",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
   for(const line of mapping.split("\n")){

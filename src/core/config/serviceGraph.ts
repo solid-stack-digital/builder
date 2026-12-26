@@ -2,7 +2,13 @@ import { ConfigError } from "../../errors/ConfigError.js";
 import type { RequisiteKind } from "../../types/index.js";
 import type { DeclaredGraph, Edge, EffectiveComposition, EffectiveGraph, NodeId, Origin } from "./types.js";
 import { displayNode, nodeId } from "./types.js";
-export interface GraphProfile { infraMode: "isolated"|"integrated"; stage: string }
+export interface GraphProfile {
+  readonly infraMode: "isolated"|"integrated";
+  readonly stage: string;
+  readonly includeTester?: boolean;
+}
+const TESTER_NODE_ID = nodeId(undefined, "tester");
+const MESH_TESTER_TARGET_PATTERN = /^([a-z][a-z0-9-]*)\.source\.([a-z][a-z0-9-]*)$/;
 const fail = (origin: Origin, stage: string, reason: string, referencedObject?: string): never => { throw new ConfigError({ sourceFile: origin.sourceFile, configPath: origin.configPath, stage, composition: origin.scope === "mesh" ? "mesh" : "service", ...(referencedObject?{referencedObject}:{}), reason }); };
 export function buildDeclaredGraph(input: EffectiveComposition): DeclaredGraph {
   const edges: Edge[] = [];
@@ -17,7 +23,35 @@ export function buildDeclaredGraph(input: EffectiveComposition): DeclaredGraph {
     edges.push({ consumer: node.id, target, kind: kind as RequisiteKind, origin });
   }
   edges.sort((a,b) => `${a.consumer}:${a.target}:${a.kind}`.localeCompare(`${b.consumer}:${b.target}:${b.kind}`));
-  return { nodes: input.nodes, roots: [...input.roots].sort(), edges };
+
+  const testerEdges: Edge[] = [];
+  for (const [key, kind] of Object.entries(input.tester.requisites ?? {})) {
+    const origin = input.testerRequisiteOrigins?.get(key) ?? {
+      ...input.testerOrigin,
+      configPath: `${input.testerOrigin.configPath}.requisites.${key}`,
+    };
+    let target: NodeId;
+    if (input.composition === "mesh") {
+      const match = MESH_TESTER_TARGET_PATTERN.exec(key);
+      if (!match) {
+        return fail(origin, input.stage, "mesh tester requisite target must match <source>.source.<ordinary>", key);
+      }
+      const meshRoot = match[1]!;
+      const ordinary = match[2]!;
+      if (ordinary === "main" || ordinary === "tester") {
+        fail(origin, input.stage, `${ordinary} cannot be a mesh tester requisite target`, key);
+      }
+      target = nodeId(meshRoot, ordinary);
+    } else {
+      if (key === "tester") fail(origin, input.stage, "tester cannot be a requisite target", key);
+      target = nodeId(undefined, key);
+    }
+    if (!input.nodes.has(target)) fail(origin, input.stage, "Unknown requisite target", key);
+    testerEdges.push({ consumer: TESTER_NODE_ID, target, kind: kind as RequisiteKind, origin });
+  }
+  testerEdges.sort((a,b) => `${a.consumer}:${a.target}:${a.kind}`.localeCompare(`${b.consumer}:${b.target}:${b.kind}`));
+
+  return { nodes: input.nodes, roots: [...input.roots].sort(), edges, testerEdges };
 }
 export function computeClosure(start: NodeId, adjacency: ReadonlyMap<NodeId, readonly Edge[]>, follow: (edge: Edge) => boolean = () => true): Set<NodeId> {
   const visited = new Set<NodeId>(); const stack = [start];
@@ -30,10 +64,23 @@ export function selectReachableGraph(declared: DeclaredGraph, profile: GraphProf
   const rootSet = new Set(declared.roots), isolated = profile.infraMode === "isolated";
   // Isolated runs follow root edges only when declared in on-inframode-isolated; activated modules keep their own edges.
   const follow = (edge: Edge): boolean => !isolated || !rootSet.has(edge.consumer) || edge.origin.isolatedOverlay === true;
-  const active = new Set<NodeId>();
-  for (const root of declared.roots) for (const id of computeClosure(root,adjacency,follow)) active.add(id);
+  const mainReachable = new Set<NodeId>();
+  for (const root of declared.roots) for (const id of computeClosure(root,adjacency,follow)) mainReachable.add(id);
+
+  const activeTesterEdges = profile.includeTester ? declared.testerEdges : [];
+  const active = new Set<NodeId>(mainReachable);
+  const testerOnly = new Set<NodeId>();
+  if (profile.includeTester) {
+    for (const edge of activeTesterEdges) {
+      for (const id of computeClosure(edge.target, adjacency)) {
+        if (!mainReachable.has(id)) testerOnly.add(id);
+        active.add(id);
+      }
+    }
+  }
+
   const nodes = new Map([...declared.nodes].filter(([id]) => active.has(id)));
-  const edges = declared.edges.filter(edge => follow(edge) && active.has(edge.consumer) && active.has(edge.target));
+  const edges = declared.edges.filter(edge => active.has(edge.consumer) && active.has(edge.target) && (mainReachable.has(edge.consumer) ? follow(edge) : true));
   const activeAdjacency = new Map<NodeId,Edge[]>();
   for (const edge of edges) { const list = activeAdjacency.get(edge.consumer) ?? []; list.push(edge); activeAdjacency.set(edge.consumer,list); }
   const closures = new Map<NodeId,Set<NodeId>>();
@@ -41,7 +88,7 @@ export function selectReachableGraph(declared: DeclaredGraph, profile: GraphProf
   const lifecycle = new Map<NodeId,"long-running"|"prerequisite">();
   for (const id of nodes.keys()) lifecycle.set(id,"long-running");
   const classification = new Map<NodeId,Map<RequisiteKind,Edge>>();
-  for (const edge of edges) {
+  for (const edge of [...edges, ...activeTesterEdges]) {
     const kinds = classification.get(edge.target) ?? new Map<RequisiteKind,Edge>();
     kinds.set(edge.kind,edge); classification.set(edge.target,kinds);
   }
@@ -55,13 +102,22 @@ export function selectReachableGraph(declared: DeclaredGraph, profile: GraphProf
       lifecycle.set(id,"prerequisite");
     }
   }
-  const graph = { nodes, roots: declared.roots.filter(id => active.has(id)), edges, closures, lifecycle };
+  const graph: EffectiveGraph = {
+    nodes,
+    roots: declared.roots.filter(id => active.has(id)),
+    edges,
+    testerEdges: [...activeTesterEdges],
+    mainReachable,
+    testerOnly,
+    closures,
+    lifecycle,
+  };
   validateGraphLifecycle(graph, profile.stage);
   return graph;
 }
 export function validateGraphLifecycle(graph: EffectiveGraph, stage = "dev"): void {
   const adjacency = new Map<NodeId,Edge[]>();
-  for (const edge of graph.edges) if (edge.kind !== "requirement") { const list = adjacency.get(edge.consumer) ?? []; list.push(edge); adjacency.set(edge.consumer,list); }
+  for (const edge of [...graph.edges, ...graph.testerEdges]) if (edge.kind !== "requirement") { const list = adjacency.get(edge.consumer) ?? []; list.push(edge); adjacency.set(edge.consumer,list); }
   const gray = new Set<NodeId>(), black = new Set<NodeId>(), stack: Edge[] = [];
   const visit = (id: NodeId): void => {
     if (black.has(id)) return;
@@ -77,4 +133,5 @@ export function validateGraphLifecycle(graph: EffectiveGraph, stage = "dev"): vo
     gray.delete(id); black.add(id);
   };
   for (const id of graph.nodes.keys()) visit(id);
+  visit(TESTER_NODE_ID);
 }

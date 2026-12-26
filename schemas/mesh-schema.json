@@ -34,6 +34,19 @@
                   "additionalProperties": {
                     "type": "string"
                   }
+                },
+                "requisites": {
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^[a-z][a-z0-9-]*\\.source\\.(?!(?:main|tester)$)[a-z][a-z0-9-]*$"
+                  },
+                  "additionalProperties": {
+                    "enum": [
+                      "requirement",
+                      "dependency",
+                      "prerequisite"
+                    ]
+                  }
                 }
               },
               "required": [
@@ -51,6 +64,10 @@
                   "type": "string",
                   "minLength": 1,
                   "pattern": "\\S"
+                },
+                "variant": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]*$"
                 },
                 "extends": {
                   "type": "object",
@@ -152,6 +169,26 @@
                           "type": "object",
                           "additionalProperties": {
                             "type": "string"
+                          }
+                        },
+                        "requisites": {
+                          "type": "object",
+                          "propertyNames": {
+                            "pattern": "^[a-z][a-z0-9-]*$"
+                          },
+                          "additionalProperties": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "requirement",
+                                  "dependency",
+                                  "prerequisite"
+                                ]
+                              },
+                              {
+                                "const": false
+                              }
+                            ]
                           }
                         }
                       },
@@ -296,6 +333,26 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "requisites": {
+                      "type": "object",
+                      "propertyNames": {
+                        "pattern": "^[a-z][a-z0-9-]*\\.source\\.(?!(?:main|tester)$)[a-z][a-z0-9-]*$"
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "requirement",
+                              "dependency",
+                              "prerequisite"
+                            ]
+                          },
+                          {
+                            "const": false
+                          }
+                        ]
+                      }
                     }
                   },
                   "required": [],
@@ -310,6 +367,10 @@
                       "type": "string",
                       "minLength": 1,
                       "pattern": "\\S"
+                    },
+                    "variant": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*$"
                     },
                     "extends": {
                       "type": "object",
@@ -411,6 +472,26 @@
                               "type": "object",
                               "additionalProperties": {
                                 "type": "string"
+                              }
+                            },
+                            "requisites": {
+                              "type": "object",
+                              "propertyNames": {
+                                "pattern": "^[a-z][a-z0-9-]*$"
+                              },
+                              "additionalProperties": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "requirement",
+                                      "dependency",
+                                      "prerequisite"
+                                    ]
+                                  },
+                                  {
+                                    "const": false
+                                  }
+                                ]
                               }
                             }
                           },
@@ -553,6 +634,26 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "requisites": {
+                      "type": "object",
+                      "propertyNames": {
+                        "pattern": "^[a-z][a-z0-9-]*\\.source\\.(?!(?:main|tester)$)[a-z][a-z0-9-]*$"
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "requirement",
+                              "dependency",
+                              "prerequisite"
+                            ]
+                          },
+                          {
+                            "const": false
+                          }
+                        ]
+                      }
                     }
                   },
                   "required": [],
@@ -567,6 +668,10 @@
                       "type": "string",
                       "minLength": 1,
                       "pattern": "\\S"
+                    },
+                    "variant": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*$"
                     },
                     "extends": {
                       "type": "object",
@@ -668,6 +773,26 @@
                               "type": "object",
                               "additionalProperties": {
                                 "type": "string"
+                              }
+                            },
+                            "requisites": {
+                              "type": "object",
+                              "propertyNames": {
+                                "pattern": "^[a-z][a-z0-9-]*$"
+                              },
+                              "additionalProperties": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "requirement",
+                                      "dependency",
+                                      "prerequisite"
+                                    ]
+                                  },
+                                  {
+                                    "const": false
+                                  }
+                                ]
                               }
                             }
                           },
@@ -810,6 +935,26 @@
                       "additionalProperties": {
                         "type": "string"
                       }
+                    },
+                    "requisites": {
+                      "type": "object",
+                      "propertyNames": {
+                        "pattern": "^[a-z][a-z0-9-]*\\.source\\.(?!(?:main|tester)$)[a-z][a-z0-9-]*$"
+                      },
+                      "additionalProperties": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "requirement",
+                              "dependency",
+                              "prerequisite"
+                            ]
+                          },
+                          {
+                            "const": false
+                          }
+                        ]
+                      }
                     }
                   },
                   "required": [],
@@ -824,6 +969,10 @@
                       "type": "string",
                       "minLength": 1,
                       "pattern": "\\S"
+                    },
+                    "variant": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]*$"
                     },
                     "extends": {
                       "type": "object",
@@ -925,6 +1074,26 @@
                               "type": "object",
                               "additionalProperties": {
                                 "type": "string"
+                              }
+                            },
+                            "requisites": {
+                              "type": "object",
+                              "propertyNames": {
+                                "pattern": "^[a-z][a-z0-9-]*$"
+                              },
+                              "additionalProperties": {
+                                "anyOf": [
+                                  {
+                                    "enum": [
+                                      "requirement",
+                                      "dependency",
+                                      "prerequisite"
+                                    ]
+                                  },
+                                  {
+                                    "const": false
+                                  }
+                                ]
                               }
                             }
                           },

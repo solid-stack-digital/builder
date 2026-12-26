@@ -1,6 +1,6 @@
 import type { MainOverlay, OrdinaryOverlay, TesterOverlay, TesterService } from "../../types/index.js";
-export interface MeshSourceService { source: string; extends?: Record<string, MainOverlay | TesterOverlay | OrdinaryOverlay>; publish?: string[] }
-export interface MeshSourceOverlay { source?: string; extends?: Record<string, MainOverlay | TesterOverlay | OrdinaryOverlay>; publish?: string[] }
+export interface MeshSourceService { source: string; variant?: string; extends?: Record<string, MainOverlay | TesterOverlay | OrdinaryOverlay>; publish?: string[] }
+export interface MeshSourceOverlay { source?: string; variant?: string; extends?: Record<string, MainOverlay | TesterOverlay | OrdinaryOverlay>; publish?: string[] }
 export interface MeshStage { services?: Record<string, MeshSourceOverlay | TesterOverlay> }
 export interface MeshConfig {
   $schema?: string; name: string;

@@ -13,10 +13,10 @@ const requisiteOverlay = z.record(identifier, z.union([requisite, z.literal(fals
 export const mainEndpointSchema = z.object({ port, publicPort: publicPort.optional(), primary: z.boolean().optional(), scheme: z.string().regex(ENDPOINT_SCHEME_PATTERN).optional() }).strict();
 export const serviceEndpointSchema = mainEndpointSchema.extend({ service: nonblank }).strict();
 export const mainServiceSchema = z.object({ env: env.optional(), buildArgs: buildArgs.optional(), endpoints: z.record(identifier, mainEndpointSchema).optional(), requisites: requisites.optional(), "override-compose": nonblank.optional() }).strict();
-export const testerServiceSchema = z.object({ compose: nonblank, service: nonblank, env: env.optional() }).strict();
+export const testerServiceSchema = z.object({ compose: nonblank, service: nonblank, env: env.optional(), requisites: requisites.optional() }).strict();
 export const ordinaryServiceSchema = z.object({ compose: nonblank, service: nonblank.optional(), env: env.optional(), endpoints: z.record(identifier, serviceEndpointSchema).optional(), requisites: requisites.optional() }).strict().refine(value => Boolean(value.service) || Boolean(value.endpoints && Object.keys(value.endpoints).length), "endpoint-less service requires service");
 export const mainOverlaySchema = z.object({ env: env.optional(), buildArgs: buildArgs.optional(), endpoints: z.record(identifier, mainEndpointSchema.partial().strict()).optional(), requisites: requisiteOverlay.optional(), "override-compose": nonblank.optional() }).strict();
-export const testerOverlaySchema = testerServiceSchema.partial().strict();
+export const testerOverlaySchema = z.object({ compose: nonblank.optional(), service: nonblank.optional(), env: env.optional(), requisites: requisiteOverlay.optional() }).strict();
 export const ordinaryOverlaySchema = z.object({ compose: nonblank.optional(), service: nonblank.optional(), env: env.optional(), endpoints: z.record(identifier, serviceEndpointSchema.partial().strict()).optional(), requisites: requisiteOverlay.optional() }).strict();
 export const buildServicesSchema = z.record(identifier, z.unknown()).superRefine((value, context) => {
   for (const required of ["main", "tester"]) if (!(required in value)) context.addIssue({ code: "custom", path: [required], message: `${required} is required` });
@@ -37,4 +37,20 @@ const overlayServices = (allowTester: boolean) => z.record(identifier, z.unknown
 export const buildStageSchema = z.object({ services: overlayServices(true).optional() }).strict();
 export const isolatedInfraOverlaySchema = z.object({ services: overlayServices(false).optional() }).strict();
 export const isolatableBuildStageSchema = z.object({ services: overlayServices(true).optional(), "on-inframode-isolated": isolatedInfraOverlaySchema.optional() }).strict();
-export const buildJsonSchema = z.object({ $schema: z.string().optional(), name: nonblank, services: buildServicesSchema, dev: isolatableBuildStageSchema.optional(), prod: buildStageSchema.optional(), test: isolatableBuildStageSchema.optional(), e2e: buildStageSchema.optional() }).strict();
+export const buildVariantSchema = z.object({
+  services: overlayServices(true).optional(),
+  dev: isolatableBuildStageSchema.optional(),
+  prod: buildStageSchema.optional(),
+  test: isolatableBuildStageSchema.optional(),
+  e2e: buildStageSchema.optional(),
+}).strict();
+export const buildJsonSchema = z.object({
+  $schema: z.string().optional(),
+  name: nonblank,
+  services: buildServicesSchema,
+  variants: z.record(identifier, buildVariantSchema).refine(value => Object.keys(value).length > 0, "variants must declare at least one variant").optional(),
+  dev: isolatableBuildStageSchema.optional(),
+  prod: buildStageSchema.optional(),
+  test: isolatableBuildStageSchema.optional(),
+  e2e: buildStageSchema.optional(),
+}).strict();
