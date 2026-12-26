@@ -12,6 +12,7 @@ import {
   anonymousVolumes,
   cleanupFixtureProjects,
   dockerFixture,
+  imageId,
   imagesByProject,
   statusByProject,
   write,
@@ -35,7 +36,7 @@ describe("real V4.1 Docker cleanup & scoped prune", () => {
     write(
       f,
       "Dockerfile",
-      `${baseDockerfile.replace("FROM dev AS prod\n", "")}\nVOLUME /var/lib/anon\nFROM dev AS prod\n`,
+      baseDockerfile.replace("FROM dev AS test\n", "VOLUME /var/lib/anon\nFROM dev AS test\n"),
     );
     write(
       f,
@@ -80,6 +81,9 @@ describe("real V4.1 Docker cleanup & scoped prune", () => {
     expect(up.status, `${up.stdout}\n${up.stderr}`).toBe(0);
 
     try {
+      const during = [...anonymousVolumes()].filter((v) => !before.has(v));
+      expect(during.length).toBeGreaterThanOrEqual(1);
+
       await teardownCompose(yaml, f.root, { removeVolumes: false });
       const after = anonymousVolumes();
       const leaked = [...after].filter((v) => !before.has(v));
@@ -94,7 +98,7 @@ describe("real V4.1 Docker cleanup & scoped prune", () => {
     const f = dockerFixture("cln14");
     CLEANUP_FIXTURES.push(f);
     const baseDockerfile = fs.readFileSync(path.join(f.root, "Dockerfile"), "utf8");
-    write(f, "Dockerfile", `${baseDockerfile}\n# rebuild-marker 1\n`);
+    write(f, "Dockerfile", `${baseDockerfile}RUN echo rev-1 > /tmp/rev\n`);
     write(
       f,
       "dep/Dockerfile",
@@ -169,9 +173,11 @@ describe("real V4.1 Docker cleanup & scoped prune", () => {
     const labels = JSON.parse(inspectLabels.stdout.trim()) as Record<string, string>;
     expect(labels["dev.solidstack.builder.owned"]).toBe("true");
     expect(labels["dev.solidstack.builder.lifecycle"]).toBe("test");
+    const firstImageId = imageId(builtMainImage);
+    expect(firstImageId).toBeDefined();
 
     // Force rebuild to create a dangling previous image + failing tester exit 5
-    write(f, "Dockerfile", `${baseDockerfile}\n# rebuild-marker 2\n`);
+    write(f, "Dockerfile", `${baseDockerfile}RUN echo rev-2 > /tmp/rev\n`);
     write(
       f,
       "e2e/tester.yml",
@@ -193,6 +199,11 @@ describe("real V4.1 Docker cleanup & scoped prune", () => {
     const failStatus = await runTestE2e({ projectDir: f.root, debug: false, detach: false });
     expect(failStatus).toBe(5);
     expect([...anonymousVolumes()].filter((v) => !before.has(v))).toEqual([]);
+
+    const secondImageId = imageId(builtMainImage);
+    expect(secondImageId).toBeDefined();
+    expect(secondImageId).not.toBe(firstImageId);
+    if (firstImageId) expect(imageId(firstImageId)).toBeUndefined();
 
     const dangling = spawnSync(
       "docker",
@@ -252,10 +263,18 @@ describe("real V4.1 Docker cleanup & scoped prune", () => {
         JSON.stringify({
           name: f.name,
           services: {
-            main: { endpoints: { http: { port: 3100, publicPort: "AUTO", primary: true, scheme: "http" } } },
+            main: {
+              endpoints: { http: { port: 3100, publicPort: "AUTO", primary: true, scheme: "http" } },
+              "override-compose": "override.yml",
+            },
             tester: { compose: "e2e/tester.yml", service: "runner" },
           },
         }),
+      );
+      write(
+        f,
+        "override.yml",
+        ["services:", "  main:", "    volumes:", "      - data:/data", "volumes:", "  data: {}", ""].join("\n"),
       );
       write(f, "e2e/tester.yml", `services:\n  runner:\n    image: ${f.image}\n`);
     }
@@ -263,24 +282,37 @@ describe("real V4.1 Docker cleanup & scoped prune", () => {
     const devCompiled = compileServiceComposition("dev", fDev.root, { validationMode: true });
     const testCompiled = compileServiceComposition("test", fTest.root, { validationMode: true });
 
-    const buildDev = spawnSync(
-      "docker",
-      ["compose", "--project-directory", fDev.root, "-f", "-", "build", "main"],
-      { cwd: fDev.root, input: stringify(devCompiled.compose), encoding: "utf8", timeout: 90_000 },
-    );
-    expect(buildDev.status, buildDev.stderr).toBe(0);
-
-    const buildTest = spawnSync(
-      "docker",
-      ["compose", "--project-directory", fTest.root, "-f", "-", "build", "main"],
-      { cwd: fTest.root, input: stringify(testCompiled.compose), encoding: "utf8", timeout: 90_000 },
-    );
-    expect(buildTest.status, buildTest.stderr).toBe(0);
-
     try {
+      for (const [f, compiled] of [
+        [fDev, devCompiled],
+        [fTest, testCompiled],
+      ] as const) {
+        const composeYaml = stringify(compiled.compose);
+        const up = spawnSync(
+          "docker",
+          ["compose", "--project-directory", f.root, "-f", "-", "up", "--build", "--no-start", "main"],
+          { cwd: f.root, input: composeYaml, encoding: "utf8", timeout: 90_000 },
+        );
+        expect(up.status, `${up.stdout}\n${up.stderr}`).toBe(0);
+
+        const rm = spawnSync(
+          "docker",
+          ["compose", "--project-directory", f.root, "-f", "-", "rm", "-f", "main"],
+          { cwd: f.root, input: composeYaml, encoding: "utf8", timeout: 90_000 },
+        );
+        expect(rm.status, `${rm.stdout}\n${rm.stderr}`).toBe(0);
+      }
+
+      expect(imagesByProject(devCompiled.projectName).length).toBeGreaterThan(0);
+      expect(statusByProject(devCompiled.projectName).volumes).toHaveLength(1);
+      expect(imagesByProject(testCompiled.projectName).length).toBeGreaterThan(0);
+      expect(statusByProject(testCompiled.projectName).volumes).toHaveLength(1);
+
       await handlePrune({ lifecycle: "test", images: true, volumes: true });
       expect(imagesByProject(testCompiled.projectName)).toEqual([]);
+      expect(statusByProject(testCompiled.projectName).volumes).toEqual([]);
       expect(imagesByProject(devCompiled.projectName).length).toBeGreaterThan(0);
+      expect(statusByProject(devCompiled.projectName).volumes).toHaveLength(1);
     } finally {
       await cleanupFixtureProjects(fDev.root, fDev.name, ["dev"]);
       await cleanupFixtureProjects(fTest.root, fTest.name, ["test"]);
