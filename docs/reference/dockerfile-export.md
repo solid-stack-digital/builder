@@ -11,14 +11,14 @@ builder mesh export dockerfile tester <stage> --out <path> [--json] [-C <dir>]
 ```
 
 - Service `<stage>`: `dev`, `prod`, `test`, or `e2e`. `--full` is valid only with `dev` (otherwise exit code 2). `--service` defaults to `main` and supports reachable/dormant ordinary modules and `tester`.
-- Mesh `<stage>`: `dev`, `prod`, or `e2e`. When `<source>` is `tester`, `--service` is rejected (exit code 2).
+- Mesh `<stage>`: `dev`, `prod`, or `e2e`. When `<source>` is `tester`, `--service` is rejected (exit code 2). When `<source>` is not `tester`, `--service tester` is rejected (exit code 2); use `builder mesh export dockerfile tester <stage>`.
 - `--out <path>` is required and resolves against the current working directory.
-- `--json` suppresses the `builder v5.0.0` banner and writes only `{"context":"...","dockerfile":"...","dockerignore":...|null,"stage":"...","service":"...","variant":...|null}` to stdout.
+- `--json` suppresses the `builder v5.0.0` banner and writes only `{"context":"...","dockerfile":"...","dockerignore":...|null,"stage":"...","service":"...","variant":...|null}` to stdout. For mesh exports, `variant` reports the mesh source's `variant` consistently for `main`, materialized ordinary services, and dormant ordinary services.
 - `--silent` and `--logfile` are rejected (exit code 2).
 - Export builds nothing, runs no Hadolint or Conftest, requires no Docker daemon (only Compose CLI when `${VAR}` interpolation applies), and adds no runtime settings.
 - Targetless Dockerfiles target the final stage with no trailing `FROM` appended. Non-`main` exports do not require `ARG EXEC_MODE` or `ARG INFRA_MODE`.
 - `.dockerignore` lookup checks `${build.dockerfile}.dockerignore` first, then `<context>/.dockerignore`.
-- Valueless Compose `build.args` entries (`["FOO"]` or `{ FOO: null }`) are rejected instead of silently baking `""`.
+- Valueless Compose `build.args` entries (`["FOO"]` or `{ FOO: null }`) are rejected across `main`'s `override-compose`, ordinary modules, and `tester` instead of silently baking `""`.
 
 ## Behavior and Reproducibility
 
