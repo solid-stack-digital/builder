@@ -325,6 +325,9 @@ describe("V5 variants and tester.requisites configuration", () => {
     const root = tempDir("var11");
     try {
       const build = basicBuild();
+      build.services.main.endpoints = {
+        http: { port: 3100, publicPort: 18111, primary: true, scheme: "http" },
+      };
       build.variants = {
         web: { services: { main: { buildArgs: { APP_VARIANT: "web" } } } },
         admin: { services: { main: { buildArgs: { APP_VARIANT: "admin" } } } },
@@ -418,6 +421,9 @@ describe("V5 variants and tester.requisites configuration", () => {
     const root = tempDir("var13");
     try {
       const build = basicBuild();
+      build.services.main.endpoints = {
+        http: { port: 3100, publicPort: 18111, primary: true, scheme: "http" },
+      };
       build.variants = {
         web: { services: { main: { buildArgs: { APP_VARIANT: "web" } } } },
         admin: { services: { main: { buildArgs: { APP_VARIANT: "admin" } } } },
@@ -452,6 +458,9 @@ describe("V5 variants and tester.requisites configuration", () => {
     const root = tempDir("var14");
     try {
       const build = basicBuild();
+      build.services.main.endpoints = {
+        http: { port: 3100, publicPort: 18111, primary: true, scheme: "http" },
+      };
       build.variants = {
         web: { services: { main: { buildArgs: { APP_VARIANT: "web" } } } },
         admin: { services: { main: { buildArgs: { APP_VARIANT: "admin" } } } },
