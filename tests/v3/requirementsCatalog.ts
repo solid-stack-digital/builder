@@ -166,6 +166,7 @@ export function buildV3Catalog():V3Case[]{
     ["VAR12","runMeshServiceTests passes per-entry variant to runTest and mesh down tears down both","Same source with distinct variants handled independently"],
     ["VAR13","CLI variant enforcement on service up, down, export env, and export dockerfile","Exit code 2 when missing/unknown; export env defaults to .env.<stage>.<v>.resolved"],
     ["VAR14","builder check validates all variants or single --variant","Exit code 2 on unknown variant or when no variants declared"],
+    ["VAR15","Real Docker multi-variant service test loop and mesh dual-mount variants","Both variants pass with zero leaked images"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5 service variants and tester.requisites config",expected:expected!});
   for(const [id,setup,expected] of [
     ["DRM01","selectReachableGraph gates tester.requisites on includeTester","Marks testerOnly separately from mainReachable"],
@@ -182,6 +183,8 @@ export function buildV3Catalog():V3Case[]{
     ["DRM12","CLI service run defaults stage to prod and rejects main, tester, unknown stage","Exit code 2 on invalid targets; supports --dry-run, --debug, --variant, --clean-images"],
     ["DRM13","CLI service run --dry-run works with --silent and --logfile","Prints success and writes log"],
     ["DRM14","CLI service run --dry-run --debug rejected with --silent or --logfile","Exit code 2"],
+    ["DRM15","Real Docker dormant tester.requisites prerequisite gates e2e tester","Passes on 0, fails on 9, zero leaked images"],
+    ["DRM16","Real Docker runServiceModule runs dormant module with dependency","Propagates exit 0 and 6, leaves run.state untouched"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5 dormant modules graph semantics",expected:expected!});
   for(const [id,setup,expected] of [
     ["COL01","main build.json env colliding with Dockerfile ARG in target closure","ConfigError names key, env origin, and target"],
@@ -204,6 +207,7 @@ export function buildV3Catalog():V3Case[]{
     ["EXP24","exportDockerfile returns { dockerfile, context, dockerignore, stage, service, variant }","Includes accurate metadata"],
     ["EXP25","CLI export dockerfile --json suppresses banner and emits pure JSON","stdout parses cleanly with JSON.parse"],
     ["EXP26","CLI rejects mesh tester with --service and export dockerfile with --silent","Exit code 2"],
+    ["EXP27","Real Docker build of exported dormant ordinary module and mesh tester via --json","JSON parses cleanly and built images emit baked ARGs"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5 generalized Dockerfile export",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
@@ -212,7 +216,7 @@ export function buildV3Catalog():V3Case[]{
     if(cols.length>=4&&cols[1]?.includes("§")){const section=cols[1]!;for(const id of expandIds(cols[2]??"")){const current=sections.get(id)??new Set<string>();current.add(section);sections.set(id,current);}}
     if(cols.length>=6&&/^\d+$/.test(cols[1]??"")){for(const [index,cases] of [[1,2],[3,4]] as const){const number=Number(cols[index]);if(!Number.isInteger(number)||number<1||number>61)continue;for(const id of expandIds(cols[cases]??"")){const current=invariants.get(id)??new Set<number>();current.add(number);invariants.set(id,current);}}}
   }
-  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13","EXP13","EXP16","CLN13","CLN14","CLN15"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
+  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13","EXP13","EXP16","EXP27","CLN13","CLN14","CLN15","VAR15","DRM15","DRM16"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
   const tests=sourceIndex();
   return [...descriptions].sort(([a],[b])=>a.localeCompare(b)).map(([id,value])=>({id,title:value.setup,specSections:[...sections.get(id)??["verification"]],invariantIds:[...invariants.get(id)??[]].sort((a,b)=>a-b),layer:isDockerCase(id)?"D":/^(RUN|MSH|OPS|CLI)/.test(id)?"W":/^(CFG|MER|GRF|REF|ENV|PUB)/.test(id)?"U":"I",fixture:isDockerCase(id)?"tests/v3/docker":"tests/v3/support/fixtures.ts",setup:value.setup,action:value.action,expected:value.expected,testFile:tests.get(id)??""}));
 }
