@@ -429,6 +429,7 @@ describe("V5 variants and tester.requisites configuration", () => {
 
       await expect(runCli(["node", "builder", "service", "up", "prod", "--dry-run", "-C", root])).rejects.toMatchObject({ exitCode: 2, message: expect.stringMatching(/admin, web/) });
       await expect(runCli(["node", "builder", "service", "up", "dev", "--dry-run", "-C", root])).rejects.toMatchObject({ exitCode: 2, message: expect.stringMatching(/admin, web/) });
+      await expect(runCli(["node", "builder", "service", "up", "--dry-run", "-C", root])).rejects.toThrow(/admin, web/);
       await expect(runCli(["node", "builder", "service", "export", "dockerfile", "prod", "--out", path.join(root, "out/df"), "-C", root])).rejects.toThrow(/admin, web/);
       await expect(handleExportEnv("prod", { projectDir: root })).rejects.toThrow(/admin, web/);
 

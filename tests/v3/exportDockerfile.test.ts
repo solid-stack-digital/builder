@@ -561,6 +561,23 @@ describe("Dockerfile export", () => {
       exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: outMainList }),
     ).toThrow(/has no value in Compose/);
     expect(fs.existsSync(outMainList)).toBe(false);
+
+    // Materialized (requisite-reached) ordinary module must not double-unescape $$ in build.args.
+    const matBuild = basicBuild();
+    matBuild.services.main.requisites = { job: "requirement" };
+    matBuild.services.job = { compose: "job.yml", service: "job" };
+    const matRoot = writeBasic(matBuild);
+    fs.writeFileSync(path.join(matRoot, "Dockerfile.job"), "FROM alpine\nARG VER\nCMD [\"echo\", \"ok\"]\n");
+    fs.writeFileSync(
+      path.join(matRoot, "job.yml"),
+      "services:\n  job:\n    build:\n      context: .\n      dockerfile: Dockerfile.job\n      args:\n        VER: \"a$$$$b\"\n",
+    );
+    const outMat = path.join(matRoot, "out/Dockerfile.job");
+    exportDockerfile(
+      { composition: "service", stage: "prod", service: "job", full: false },
+      { projectDir: matRoot, out: outMat, interpolate: () => ({ job: { VER: "a$$b" } }) },
+    );
+    expect(fs.readFileSync(outMat, "utf8")).toContain('ARG VER="a\\$\\$b"');
   });
 
   it("[EXP21] rejects image-only, unknown service, unsupported build key, and unresolved ARG", () => {
