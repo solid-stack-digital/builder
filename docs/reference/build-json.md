@@ -4,10 +4,10 @@ A complete file requires `name`, `services.main`, and `services.tester`. Other `
 
 | Location | Allowed fields | Meaning |
 |---|---|---|
-| root | `$schema`, `name`, `services`, `dev`, `prod`, `test`, `e2e` | `name` is required. |
+| root | `$schema`, `name`, `services`, `variants`, `dev`, `prod`, `test`, `e2e` | `name` is required. `variants` is optional and non-empty. |
 | `services.main` | `env`, `buildArgs`, `endpoints`, `requisites`, `override-compose` | Builder builds the canonical project Dockerfile. |
 | `services.<ordinary>` | `compose`, `service`, `env`, `endpoints`, `requisites` | `compose` is required; endpoint-less modules need `service`. |
-| `services.tester` | `compose`, `service`, `env` | Both `compose` and selected runner `service` are required. |
+| `services.tester` | `compose`, `service`, `env`, `requisites` | Both `compose` and selected runner `service` are required. `requisites` materialize only in `e2e` with `main`-closure isolation. |
 | `<stage>.services.<name>` | Partial service overlay | Existing fields merge recursively; arrays and scalars replace; `false` removes a requisite. |
 | `dev.on-inframode-isolated.services.<name>`, `test.on-inframode-isolated.services.<name>` | Partial `main` or ordinary overlay; no `tester` | Applied after the stage overlay, only in isolated runs. See [isolated-only configuration](#isolated-only-configuration). |
 
@@ -75,3 +75,9 @@ This is a complete configuration file; its `compose/db.yml`, `e2e/docker-compose
 ```
 
 `builder service up dev` starts `main` and `devstore`; `--full`, `prod`, and E2E start `main` and `backend`. See the [3.1 to 3.2 migration guide](../migration/v3.1-to-v3.2.md).
+
+## Variants and dormant modules (V5.0.0)
+
+`variants` maps lowercase identifier keys to stage-aware variant overlays (`{ services?, dev?, prod?, test?, e2e? }`). Merge order is `base -> variant.base -> stage -> variant.stage -> stage.on-inframode-isolated -> variant.stage.on-inframode-isolated -> override-compose -> Builder`. `compose` stays immutable across variant layers.
+
+`services.tester.requisites` accepts ordinary service names with `"requirement" | "dependency" | "prerequisite"` (and `false` to delete in overlays). Nodes reached only via `tester.requisites` materialize only in `e2e`, stay outside `main`'s closure, and obey exact edge semantics (`requirement` = no wait, `dependency` = `service_healthy`, `prerequisite` = `service_completed_successfully`). See the [4.1 to 5.0 migration guide](../migration/v4.1-to-v5.0.md).

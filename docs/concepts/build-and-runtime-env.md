@@ -18,3 +18,4 @@ In short: if changing it should require testing a new app, it is build env.
 
 - Validate runtime environment values at startup so missing or malformed configuration fails fast.
 - Browser apps have no runtime environment in the container: use a relative `/api` path or fetch runtime config from the server on load.
+- Builder 5.0.0 mechanically rejects any user-supplied runtime `env` key (`build.json`, `mesh.json`, override `environment`, Compose `environment`, `.env.*`, Compose `env_file`) that matches a Dockerfile `ARG` in the active target closure (`closureArgNames ∪ globalFromVarNames`). Predefined proxy/`BUILDKIT_*` args, platform args, and Builder-injected `PORT` on `main` are exempt. Image-only, remote-context, and `dockerfile_inline` builds are skipped.
