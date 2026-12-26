@@ -427,7 +427,8 @@ describe("V5 variants and tester.requisites configuration", () => {
       fs.writeFileSync(path.join(root, "Dockerfile"), VAR_DF);
       fs.writeFileSync(path.join(root, "e2e/compose.yml"), stringify({ services: { runner: { image: "alpine" } } }));
 
-      await expect(runCli(["node", "builder", "service", "up", "prod", "--dry-run", "-C", root])).rejects.toThrow(/admin, web/);
+      await expect(runCli(["node", "builder", "service", "up", "prod", "--dry-run", "-C", root])).rejects.toMatchObject({ exitCode: 2, message: expect.stringMatching(/admin, web/) });
+      await expect(runCli(["node", "builder", "service", "up", "dev", "--dry-run", "-C", root])).rejects.toMatchObject({ exitCode: 2, message: expect.stringMatching(/admin, web/) });
       await expect(runCli(["node", "builder", "service", "export", "dockerfile", "prod", "--out", path.join(root, "out/df"), "-C", root])).rejects.toThrow(/admin, web/);
       await expect(handleExportEnv("prod", { projectDir: root })).rejects.toThrow(/admin, web/);
 
@@ -461,7 +462,11 @@ describe("V5 variants and tester.requisites configuration", () => {
 
       expect(() => checkInfra(root, { dockerfile: () => {}, dockerfileContract: () => {} })).not.toThrow();
       expect(() => checkInfra(root, { dockerfile: () => {}, dockerfileContract: () => {} }, { variant: "web" })).not.toThrow();
-      expect(() => checkInfra(root, { dockerfile: () => {}, dockerfileContract: () => {} }, { variant: "unknown" })).toThrow(/unknown variant/i);
+      const dfSpy = vi.fn();
+      const contractSpy = vi.fn();
+      expect(() => checkInfra(root, { dockerfile: dfSpy, dockerfileContract: contractSpy }, { variant: "unknown" })).toThrow(/unknown variant/i);
+      expect(dfSpy).not.toHaveBeenCalled();
+      expect(contractSpy).not.toHaveBeenCalled();
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

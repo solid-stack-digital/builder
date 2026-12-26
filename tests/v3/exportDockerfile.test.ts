@@ -451,6 +451,45 @@ describe("Dockerfile export", () => {
         { projectDir: meshRoot, out: path.join(meshRoot, "out/Dockerfile.backup") },
       );
       expect(fs.readFileSync(meshDormant.dockerfile, "utf8")).toContain('ARG BKP="nightly"');
+
+      // Multi-variant mesh source reports variant consistently for main, materialized ordinary, and dormant ordinary.
+      const varBuild = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+      varBuild.services.worker = { compose: "worker.yml", service: "worker" };
+      varBuild.services.dormant = { compose: "dormant.yml", service: "dormant" };
+      varBuild.services.main.requisites = { worker: "requirement" };
+      varBuild.variants = { web: { services: { main: { buildArgs: { APP: "web" } } } } };
+      const varDir = path.join(meshRoot, "web");
+      fs.mkdirSync(varDir, { recursive: true });
+      fs.writeFileSync(path.join(varDir, "build.json"), JSON.stringify(varBuild));
+      fs.writeFileSync(path.join(varDir, "Dockerfile"), SRC);
+      fs.writeFileSync(path.join(varDir, "tester.yml"), "services:\n  tester:\n    image: alpine\n");
+      fs.writeFileSync(path.join(varDir, "worker.yml"), "services:\n  worker:\n    build:\n      context: .\n      dockerfile: Dockerfile.worker\n");
+      fs.writeFileSync(path.join(varDir, "Dockerfile.worker"), "FROM alpine\nCMD [\"echo\", \"worker\"]\n");
+      fs.writeFileSync(path.join(varDir, "dormant.yml"), "services:\n  dormant:\n    build:\n      context: .\n      dockerfile: Dockerfile.dormant\n");
+      fs.writeFileSync(path.join(varDir, "Dockerfile.dormant"), "FROM alpine\nCMD [\"echo\", \"dormant\"]\n");
+      fs.writeFileSync(path.join(meshRoot, "mesh.json"), JSON.stringify({
+        name: "m",
+        services: {
+          api: { source: "./api" },
+          web: { source: "./web", variant: "web" },
+          tester: { compose: "tester.yml", service: "tester" },
+        },
+      }));
+      const webMain = exportDockerfile(
+        { composition: "mesh", stage: "prod", source: "web" },
+        { projectDir: meshRoot, out: path.join(meshRoot, "out/Dockerfile.web-main") },
+      );
+      const webWorker = exportDockerfile(
+        { composition: "mesh", stage: "prod", source: "web", service: "worker" },
+        { projectDir: meshRoot, out: path.join(meshRoot, "out/Dockerfile.web-worker") },
+      );
+      const webDormant = exportDockerfile(
+        { composition: "mesh", stage: "prod", source: "web", service: "dormant" },
+        { projectDir: meshRoot, out: path.join(meshRoot, "out/Dockerfile.web-dormant") },
+      );
+      expect(webMain.variant).toBe("web");
+      expect(webWorker.variant).toBe("web");
+      expect(webDormant.variant).toBe("web");
     } finally {
       fs.rmSync(meshRoot, { recursive: true, force: true });
     }
@@ -510,6 +549,18 @@ describe("Dockerfile export", () => {
       exportDockerfile({ composition: "service", stage: "prod", service: "job", full: false }, { projectDir: root, out: outList }),
     ).toThrow(/has no value in Compose/);
     expect(fs.existsSync(outList)).toBe(false);
+
+    // Main override-compose valueless args must also fail fast on export.
+    const mainOverrideBuild = JSON.parse(fs.readFileSync(path.join(root, "build.json"), "utf8"));
+    mainOverrideBuild.services.main["override-compose"] = "main.override.yml";
+    fs.writeFileSync(path.join(root, "build.json"), JSON.stringify(mainOverrideBuild));
+    put(root, "FROM alpine AS dev\nARG EXEC_MODE\nARG INFRA_MODE\nARG VER\nCMD [\"x\"]\nHEALTHCHECK CMD true\nFROM dev AS test\nFROM dev AS prod\n");
+    fs.writeFileSync(path.join(root, "main.override.yml"), "services:\n  main:\n    build:\n      args:\n        - VER\n");
+    const outMainList = path.join(root, "out/Dockerfile.main-list");
+    expect(() =>
+      exportDockerfile({ composition: "service", stage: "prod", full: false }, { projectDir: root, out: outMainList }),
+    ).toThrow(/has no value in Compose/);
+    expect(fs.existsSync(outMainList)).toBe(false);
   });
 
   it("[EXP21] rejects image-only, unknown service, unsupported build key, and unresolved ARG", () => {
@@ -669,6 +720,14 @@ describe("Dockerfile export", () => {
       await expect(
         runCli(["node", "builder", "mesh", "export", "dockerfile", "tester", "e2e", "--service", "foo", "--out", path.join(meshRoot, "out/df"), "-C", meshRoot]),
       ).rejects.toThrow(/Cannot combine mesh source "tester" with --service/);
+      await expect(
+        Promise.resolve().then(() =>
+          exportDockerfile(
+            { composition: "mesh", stage: "e2e", source: "api", service: "tester" },
+            { projectDir: meshRoot, out: path.join(meshRoot, "out/df-src-tester") },
+          ),
+        ),
+      ).rejects.toMatchObject({ exitCode: 2, message: expect.stringContaining("mesh export dockerfile tester") });
     } finally {
       fs.rmSync(meshRoot, { recursive: true, force: true });
     }

@@ -36,15 +36,15 @@ export const FIXTURE_BUILD_ARGS: readonly string[] = [
   "FLAVOR",
 ];
 
-export function basicDockerfile(args: readonly string[] = FIXTURE_BUILD_ARGS): string {
+export function basicDockerfile(args: readonly string[] = []): string {
   const argLines = ["EXEC_MODE", "INFRA_MODE", ...args].map((name) => `ARG ${name}`).join("\n");
   return `FROM node:22-alpine AS dev\n${argLines}\nCMD ["node","-e","setInterval(()=>{},1000)"]\nHEALTHCHECK CMD true\nFROM dev AS test\nCMD ["node","-e","process.exit(0)"]\nFROM dev AS prod\n`;
 }
 
-export function writeBasic(build:BuildJson=basicBuild()):string {
+export function writeBasic(build:BuildJson=basicBuild(), dockerfileArgs: readonly string[] = []):string {
  const root=fixtureDir("build");fs.mkdirSync(path.join(root,"e2e"),{recursive:true});
  fs.writeFileSync(path.join(root,"build.json"),JSON.stringify(build,null,2));
- fs.writeFileSync(path.join(root,"Dockerfile"),basicDockerfile());
+ fs.writeFileSync(path.join(root,"Dockerfile"),basicDockerfile(dockerfileArgs));
  fs.writeFileSync(path.join(root,"e2e/compose.yml"),'services:\n  runner:\n    image: node:22-alpine\n    command: ["node", "-e", "process.exit(0)"]\n');
  return root;
 }

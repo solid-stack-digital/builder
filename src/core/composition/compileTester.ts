@@ -22,7 +22,7 @@ import { validateMaterializedComposeFiles } from "./validateMaterializedComposeF
 import { validateComposeResourceReferences } from "./validateComposeResourceReferences.js";
 import { readDotenvValues } from "./dotenv.js";
 import { parseVolume, isHostFilesystemRoot } from "./composeVolumes.js";
-export interface TesterCompileInput { tester:TesterService; origin:Origin; serviceOrigin?:Origin; envOrigins?:Map<string,Origin>; graph:EffectiveGraph; endpoints:Map<NodeId,Record<string,ResolvedEndpoint>>; stage:string; composition:"service"|"mesh"; projectDir:string; allocator:GeneratedComposeNameAllocator; validationOnly:boolean; interpolate?:ComposeInterpolator }
+export interface TesterCompileInput { tester:TesterService; origin:Origin; serviceOrigin?:Origin; envOrigins?:Map<string,Origin>; graph:EffectiveGraph; endpoints:Map<NodeId,Record<string,ResolvedEndpoint>>; stage:string; composition:"service"|"mesh"; projectDir:string; allocator:GeneratedComposeNameAllocator; validationOnly:boolean; skipEnvCollisionCheck?:boolean; interpolate?:ComposeInterpolator }
 export interface TesterCompileResult { document:ComposeDocument; runner:string; serviceNames:string[]; testerBuild?:ExportableBuild }
 export function compileTester(input:TesterCompileInput):TesterCompileResult {
   const {tester,origin,stage,composition}=input;
@@ -61,39 +61,45 @@ export function compileTester(input:TesterCompileInput):TesterCompileResult {
   selected.environment={...defaults,...testerDotenv,...resolved};
 
   const rawRep = raw.services[tester.service]!;
-  let testerBuild = extractLocalComposeBuild(rawRep, path.dirname(file), `services.${tester.service}`, file);
-  if (testerBuild) {
+  const testerBuildRaw = extractLocalComposeBuild(rawRep, path.dirname(file), `services.${tester.service}`, file);
+  let testerBuild: ExportableBuild | undefined;
+  const declEnvEntries: EnvArgCollisionEntry[] = [];
+  for (const key of Object.keys(tester.env ?? {})) {
+    const leaf = input.envOrigins?.get(key) ?? { ...origin, configPath: `${origin.configPath}.env.${key}` };
+    declEnvEntries.push({ key, sourceFile: leaf.sourceFile, configPath: leaf.configPath });
+  }
+  const canInterpolate = Boolean(input.interpolate) || !input.validationOnly;
+  const resolveArgsForBuild = (serviceKey: string, rawArgs: Readonly<Record<string, string>>): {
+    readonly buildArgs: Record<string, string>;
+    readonly collisionArgs: Record<string, string>;
+  } => {
     const pending: Record<string, string> = {};
     const unescapedArgs: Record<string, string> = {};
-    for (const [k, v] of Object.entries(testerBuild.args)) {
+    for (const [k, v] of Object.entries(rawArgs)) {
       if (needsInterpolation(v)) {
         pending[k] = v;
       } else {
         unescapedArgs[k] = v.replace(/\$\$/g, "$");
       }
     }
-    if (Object.keys(pending).length > 0 && input.interpolate) {
-      const interpolated = input.interpolate(input.projectDir, { [runner]: pending } as BuildArgsByService);
-      for (const [k, v] of Object.entries(interpolated[runner] ?? {})) {
+    const collisionArgs: Record<string, string> = { ...unescapedArgs };
+    if (Object.keys(pending).length > 0 && canInterpolate) {
+      const interpolated = (input.interpolate ?? composeInterpolator)(input.projectDir, { [serviceKey]: pending } as BuildArgsByService);
+      for (const [k, v] of Object.entries(interpolated[serviceKey] ?? {})) {
         unescapedArgs[k] = v;
+        collisionArgs[k] = v;
       }
-    } else if (Object.keys(pending).length > 0 && !input.validationOnly) {
-      const interpolated = composeInterpolator(input.projectDir, { [runner]: pending } as BuildArgsByService);
-      for (const [k, v] of Object.entries(interpolated[runner] ?? {})) {
-        unescapedArgs[k] = v;
-      }
-    } else {
+    } else if (Object.keys(pending).length > 0) {
       for (const [k, v] of Object.entries(pending)) {
         unescapedArgs[k] = v;
       }
     }
-    testerBuild = { ...testerBuild, args: unescapedArgs };
-    if (fs.existsSync(testerBuild.dockerfile)) {
-      const declEnvEntries: EnvArgCollisionEntry[] = [];
-      for (const key of Object.keys(tester.env ?? {})) {
-        const leaf = input.envOrigins?.get(key) ?? { ...origin, configPath: `${origin.configPath}.env.${key}` };
-        declEnvEntries.push({ key, sourceFile: leaf.sourceFile, configPath: leaf.configPath });
-      }
+    return { buildArgs: unescapedArgs, collisionArgs };
+  };
+  if (testerBuildRaw) {
+    const resolvedArgs = resolveArgsForBuild(runner, testerBuildRaw.args);
+    testerBuild = { ...testerBuildRaw, args: resolvedArgs.buildArgs };
+    if (!input.skipEnvCollisionCheck && fs.existsSync(testerBuild.dockerfile)) {
       const envEntries = [
         ...declEnvEntries,
         ...collectComposeServiceEnvEntries(rawRep, file, tester.service, [{ filePath: dotenv, configPath: ".env.e2e-tester" }]),
@@ -101,7 +107,25 @@ export function compileTester(input:TesterCompileInput):TesterCompileResult {
       assertNoEnvArgCollisions({
         dockerfile: testerBuild.dockerfile,
         target: testerBuild.target,
-        args: testerBuild.args,
+        args: resolvedArgs.collisionArgs,
+        envEntries,
+        stage: stage as Environment,
+        composition,
+      });
+    }
+  }
+  if (!input.skipEnvCollisionCheck) {
+    for (const [localName, rawSvc] of Object.entries(raw.services)) {
+      if (localName === tester.service) continue;
+      const helperBuild = extractLocalComposeBuild(rawSvc, path.dirname(file), `services.${localName}`, file);
+      if (!helperBuild || !fs.existsSync(helperBuild.dockerfile)) continue;
+      const mappedName = named.serviceNameMap.get(localName) ?? localName;
+      const resolvedArgs = resolveArgsForBuild(mappedName, helperBuild.args);
+      const envEntries = collectComposeServiceEnvEntries(rawSvc, file, localName);
+      assertNoEnvArgCollisions({
+        dockerfile: helperBuild.dockerfile,
+        target: helperBuild.target,
+        args: resolvedArgs.collisionArgs,
         envEntries,
         stage: stage as Environment,
         composition,

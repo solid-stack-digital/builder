@@ -1,4 +1,5 @@
 import { stringify } from "yaml";
+import { ScriptError } from "../../errors/ScriptError.js";
 import type { Environment } from "../../types/index.js";
 import { checkHostPortCollisions, extractHostPorts } from "../../utils/checkPortCollision.js";
 import { redactYamlSecrets } from "../../utils/redactSecrets.js";
@@ -59,7 +60,11 @@ export async function runServiceModule(
   const inspectExit = adapters.inspectExit ?? inspectRunnerExit;
   const checkPorts = adapters.checkPorts ?? checkHostPortCollisions;
   const follow = followerFor(adapters);
-  const representative = compiled.modules.get(nodeId(undefined, options.service))!.representative;
+  const targetModule = compiled.modules.get(nodeId(undefined, options.service));
+  if (!targetModule) {
+    throw new ScriptError(`Compiled service composition is missing module "${options.service}"`);
+  }
+  const representative = targetModule.representative;
   const others = compiled.runtimeServiceNames.filter((name) => name !== representative);
 
   await checkPorts(extractHostPorts(yaml));
