@@ -7,17 +7,17 @@ The installed package exposes `builder` and `solid-builder`. Use `-C <dir>` to s
 | `builder check [-C dir]` | Check a standalone source. |
 | `builder service up dev [--full] [-d] [--dry-run] [-C dir]` | Isolated dev by default; `--full` includes effective requisites. |
 | `builder service up prod [-d] [--dry-run] [-C dir]` | Integrated production main. |
-| `builder service up test [-C dir]` | Unit, strict cleanup, then service E2E. |
-| `builder service up test-unit [-C dir]` | Only the unit phase, main target `test`. |
-| `builder service up test-e2e [-C dir]` | Only service E2E, main target `prod`. |
-| `builder service down [dev\|prod\|test\|test-unit\|test-e2e] [-C dir]` | Stop saved standalone runtime. Check `--help` for volume options. |
+| `builder service up test [--clean-images] [-C dir]` | Unit, strict cleanup, then service E2E. |
+| `builder service up test-unit [--clean-images] [-C dir]` | Only the unit phase, main target `test`. |
+| `builder service up test-e2e [--clean-images] [-C dir]` | Only service E2E, main target `prod`. |
+| `builder service down [dev\|prod\|test\|test-unit\|test-e2e] [-v] [-C dir]` | Stop saved standalone runtime. Test stages remove ephemeral volumes by default; check `--help` for `dev`/`prod` volume options. |
 | `builder mesh check [-C dir]` | Check mesh and sources. `--require-tester` remains a redundant compatibility flag because V3 already requires a tester. |
-| `builder mesh up dev\|prod\|test [-d] [--dry-run] [-C dir]` | Integrated mesh; `test` runs source tests then global E2E. |
-| `builder mesh down [dev\|prod\|test] [-C dir]` | Stop saved mesh runtime. |
+| `builder mesh up dev\|prod\|test [-d] [--dry-run] [--clean-images] [-C dir]` | Integrated mesh; `test` runs source tests then global E2E (`--clean-images` applies only to `test`). |
+| `builder mesh down [dev\|prod\|test] [-v] [-C dir]` | Stop saved mesh runtime. Test stages remove ephemeral volumes by default. |
 | `builder service export env [dev\|prod\|test\|e2e] [-C dir] [--full]` | Export resolved main environment; no tester export. |
 | `builder service export dockerfile <stage> --out <path> [--full] [-C dir]` | Export a deployable Dockerfile for a service stage (`dev\|prod\|test\|e2e`). |
 | `builder mesh export dockerfile <source> <stage> --out <path> [-C dir]` | Export a deployable Dockerfile for a mesh source stage (`dev\|prod\|e2e`). |
-| `builder prune [--volumes] [--dry-run]` | Prune only stopped Builder-labelled containers and unused Builder-labelled networks; `--volumes` adds labelled volumes. Use project-specific `down` for project cleanup. |
+| `builder prune [-v\|--volumes] [--images] [--all] [--lifecycle <dev\|prod\|test>] [--build-cache] [--dry-run]` | Prune unused Builder-labelled containers, networks, and dangling images; `--volumes` and `--images` expand to unused volumes/images, `--all` enables both (excluding build cache), `--lifecycle` scopes to one lifecycle, and `--build-cache` opts into host-wide BuildKit cache pruning. |
 
 `up` also accepts `--debug`, `--skip-checks`, and `--silence-warnings` where shown by `--help`. Detached mode is for long-lived dev/prod, not test workflows. There is no public `mesh up test-e2e` or `mesh up test-unit`. `test-unit` and `test-e2e` never select matching Dockerfile targets; see the [stage matrix](stage-matrix.md). `down` may retain compatibility phase names to recover saved runs even when `up` no longer accepts them.
 

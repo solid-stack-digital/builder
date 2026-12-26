@@ -23,6 +23,10 @@ export const registerMeshUpCommand = (cmd: Command): void => {
       "Silence non-critical warnings like URL templating hints"
     )
     .option(
+      "--clean-images",
+      "Remove locally built test images on teardown (mesh test only)"
+    )
+    .option(
       "-C, --project-dir <dir>",
       "Mesh project directory containing mesh.json (defaults to cwd)"
     )
@@ -44,6 +48,7 @@ For a service’s isolated tests: builder service up test-unit -C <service>.`
           detach: options.detach,
           dryRun: options.dryRun,
           skipChecks: options.skipChecks,
+          cleanImages: Boolean(options.cleanImages),
         });
         if (exitCode !== 0) {
           throw new CommandExitError(exitCode);

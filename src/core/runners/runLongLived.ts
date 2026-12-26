@@ -27,29 +27,30 @@ export async function runLongLived(stage:"dev"|"prod",projectDir:string,options:
     throw error;
   }
   let succeeded=false;
+  const composeOpts={removeVolumes:false,pruneDanglingLifecycle:stage};
   return runWithCleanup(async()=>{
     const built=compiled.runtimeServiceNames.filter(name=>compiled.compose.services[name]?.build!==undefined);
     const images=compiled.runtimeServiceNames.filter(name=>compiled.compose.services[name]?.build===undefined&&compiled.compose.services[name]?.image!==undefined);
-    if(built.length){const result=await (adapters.compose??runCompose)(["build",...built],yaml,projectDir,{removeVolumes:false});if(result!==0)return result;}
-    if(images.length){const result=await (adapters.compose??runCompose)(["pull","--policy","missing",...images],yaml,projectDir,{removeVolumes:false});if(result!==0)return result;}
+    if(built.length){const result=await (adapters.compose??runCompose)(["build",...built],yaml,projectDir,composeOpts);if(result!==0)return result;}
+    if(images.length){const result=await (adapters.compose??runCompose)(["pull","--policy","missing",...images],yaml,projectDir,composeOpts);if(result!==0)return result;}
     inspectRequiredHealth(compiled.deferredHealthChecks,projectDir,adapters.inspectImage,stage,composition);
     await (adapters.checkPorts??checkHostPortCollisions)(extractHostPorts(yaml));
     const compose=adapters.compose??runCompose,services=compiled.runtimeServiceNames,out=currentOutput();
     if(!options.detach&&out.mode!=="normal"){
       // Quiet attached run: start detached and wait for health so the "running" line is true,
       // then follow logs until Ctrl-C (exit 130), which counts as a clean stop.
-      const started=await compose(["up","--no-build","--detach","--wait",...services],yaml,projectDir,{removeVolumes:false});
+      const started=await compose(["up","--no-build","--detach","--wait",...services],yaml,projectDir,composeOpts);
       if(started!==0)return started;
       out.result({kind:"running"});
-      const followed=await compose(["logs","--follow","--no-color",...services],yaml,projectDir,{removeVolumes:false});
+      const followed=await compose(["logs","--follow","--no-color",...services],yaml,projectDir,composeOpts);
       return followed===130?0:followed;
     }
-    const status=await compose(["up","--no-build",...(options.detach?["--detach"]:[]),...services],yaml,projectDir,{removeVolumes:false});
+    const status=await compose(["up","--no-build",...(options.detach?["--detach"]:[]),...services],yaml,projectDir,composeOpts);
     succeeded=status===0;
     return status;
   },async()=>{
     if(options.detach&&succeeded)return;
-    await (adapters.teardown??teardownCompose)(yaml,projectDir,{removeVolumes:false});
+    await (adapters.teardown??teardownCompose)(yaml,projectDir,{removeVolumes:false,pruneDanglingLifecycle:stage});
     removeHostPortAllocations(projectDir,[...compiled.allocations.keys()]);
     clearRunState(projectDir);
   });

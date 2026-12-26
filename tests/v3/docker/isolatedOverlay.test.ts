@@ -5,13 +5,12 @@ import { stringify } from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
 import { compileServiceComposition } from "../../../src/core/composition/compileServiceComposition.js";
 import { runTestUnit } from "../../../src/core/runners/runTestUnit.js";
-import { teardownCompose } from "../../../src/core/teardownCompose.js";
 import { deriveProjectName } from "../../../src/utils/projectName.js";
-import { dockerFixture, statusByProject, write, type DockerFixture } from "./support.js";
+import { cleanupFixtureProjects, dockerFixture, imagesByProject, statusByProject, write, type DockerFixture } from "./support.js";
 
 const KEY="on-inframode-isolated";
 let current:DockerFixture|undefined;
-afterEach(async()=>{if(!current)return;for(const stage of ["dev","test"]){const projectName=deriveProjectName(current.name,stage);const leftovers=statusByProject(projectName);if([...leftovers.containers,...leftovers.networks,...leftovers.volumes].length)await teardownCompose("",current.root,{projectName,removeVolumes:true,silent:true});}current=undefined;});
+afterEach(async()=>{if(!current)return;await cleanupFixtureProjects(current.root,current.name,["dev","test"]);current=undefined;});
 function isolatedFixture(label:string,stage:"dev"|"test",mainEnv:Record<string,string>={}):DockerFixture{
   const f=current=dockerFixture(label);
   const build={name:f.name,services:{
@@ -35,18 +34,23 @@ describe("real V3.2 isolated overlay",()=>{
       const up=compose("up","--build","--detach","--wait","main");expect(up.status,`${up.stdout}\n${up.stderr}`).toBe(0);
       for(const marker of ["started-devstore.json","internal-main.json"])expect(fs.existsSync(path.join(f.markers,marker)),marker).toBe(true);
       expect(compose("exec","-T","main","cat","/tmp/build-mode").stdout.trim()).toBe("dev isolated");
-    }finally{compose("down","--volumes","--remove-orphans");}
+    }finally{compose("down","--volumes","--rmi","local","--remove-orphans");}
     expect(statusByProject(compiled.projectName)).toEqual({containers:[],networks:[],volumes:[]});
+    expect(imagesByProject(compiled.projectName)).toEqual([]);
   },120_000);
   it("[ISO24] test-unit with a block module exits 0 and removes every resource",async()=>{
     const f=isolatedFixture("iso24","test");
-    expect(await runTestUnit({projectDir:f.root,debug:false,detach:false})).toBe(0);
+    expect(await runTestUnit({projectDir:f.root,debug:false,detach:false,cleanImages:true})).toBe(0);
     for(const marker of ["started-devstore.json","unit-completed.json"])expect(fs.existsSync(path.join(f.markers,marker)),marker).toBe(true);
-    expect(statusByProject(deriveProjectName(f.name,"test"))).toEqual({containers:[],networks:[],volumes:[]});
+    const projectName=deriveProjectName(f.name,"test");
+    expect(statusByProject(projectName)).toEqual({containers:[],networks:[],volumes:[]});
+    expect(imagesByProject(projectName)).toEqual([]);
   },120_000);
   it("[ISO25] test-unit with a block module propagates main's exit status",async()=>{
     const f=isolatedFixture("iso25","test",{EXIT_STATUS:"7"});
-    expect(await runTestUnit({projectDir:f.root,debug:false,detach:false})).toBe(7);
-    expect(statusByProject(deriveProjectName(f.name,"test"))).toEqual({containers:[],networks:[],volumes:[]});
+    expect(await runTestUnit({projectDir:f.root,debug:false,detach:false,cleanImages:true})).toBe(7);
+    const projectName=deriveProjectName(f.name,"test");
+    expect(statusByProject(projectName)).toEqual({containers:[],networks:[],volumes:[]});
+    expect(imagesByProject(projectName)).toEqual([]);
   },120_000);
 });

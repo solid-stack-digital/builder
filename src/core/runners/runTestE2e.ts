@@ -18,5 +18,6 @@ export async function runTestE2e(options:RunOptions,adapters:E2eRuntimeAdapters=
   await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,silent:true});
   persistHostPortAllocations(options.projectDir,compiled.allocations);
   writeRunState(options.projectDir,{projectName:compiled.projectName,stage:"test-e2e",configStage:"e2e",workflow:"test",composition:"service",projectDir:options.projectDir,runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:compiled.testerServiceNames,allocatedEndpointKeys:[...compiled.allocations.keys()]});
-  return runWithCleanup(()=>runFiniteTester(compiled,options.projectDir,adapters.finite),async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true});removeHostPortAllocations(options.projectDir,[...compiled.allocations.keys()]);clearRunState(options.projectDir);});
+  const removeImages=options.cleanImages?("local" as const):undefined;
+  return runWithCleanup(()=>runFiniteTester(compiled,options.projectDir,{...adapters.finite,cleanImages:Boolean(options.cleanImages)}),async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"});removeHostPortAllocations(options.projectDir,[...compiled.allocations.keys()]);clearRunState(options.projectDir);});
 }

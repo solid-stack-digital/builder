@@ -1,11 +1,10 @@
 import fs from "node:fs";
 import { afterEach,describe,expect,it } from "vitest";
 import { deriveProjectName } from "../../../src/utils/projectName.js";
-import { teardownCompose } from "../../../src/core/teardownCompose.js";
 import { runMeshTestE2e } from "../../../src/core/mesh/runners/runMeshTestE2e.js";
-import { dockerFixture,statusByProject,write,type DockerFixture } from "./support.js";
+import { cleanupFixtureProjects,dockerFixture,imagesByProject,statusByProject,write,type DockerFixture } from "./support.js";
 let current:DockerFixture|undefined;
-afterEach(async()=>{if(!current)return;const projectName=deriveProjectName(current.name,"e2e");const leftovers=statusByProject(projectName);if([...leftovers.containers,...leftovers.networks,...leftovers.volumes].length)await teardownCompose("",current.root,{projectName,removeVolumes:true,silent:true});current=undefined;});
+afterEach(async()=>{if(!current)return;await cleanupFixtureProjects(current.root,current.name,["e2e"]);current=undefined;});
 describe("real V3 mesh graph",()=>{
  it("[DOC03] source rewrite, DNS, publication and runner exit 7",async()=>{
   const f=current=dockerFixture("doc03"),mount=`${f.markers}:/markers`;
@@ -19,8 +18,10 @@ describe("real V3 mesh graph",()=>{
   write(f,"tester.yml",`services:\n  runner:\n    image: ${f.image}\n    command: ["python", "/runtime/runner.py"]\n    network_mode: host\n    environment:\n      NONCE: ${f.nonce}\n      MARKER_DIR: /markers\n      REQUIRED_MARKERS: started-backend.json,started-frontend.json,started-api.json,completed-helper.json,internal-frontend.json\n      EXIT_STATUS: "7"\n    volumes: ["${mount}"]\n`);
   const mesh={name:f.name,services:{tester:{compose:"tester.yml",service:"runner",env:{CHECK_URLS:"${backend.source.main.endpoints.http.public_url}/health,${backend.source.api.endpoints.http.public_url}/health"}},backend:{source:"backend",publish:["main.endpoints.http","api.endpoints.http"],extends:{main:{requisites:{frontend:"requirement"}}}},frontend:{source:"frontend",extends:{main:{requisites:{"source.backend":false,backend:"requirement"},env:{CHECK_INTERNAL_URL:"${backend.source.main.endpoints.http.network_url}/health"}}}}}};
   write(f,"mesh.json",JSON.stringify(mesh));
-  const status=await runMeshTestE2e({projectDir:f.root});expect(status).toBe(7);
+  const status=await runMeshTestE2e({projectDir:f.root,cleanImages:true});expect(status).toBe(7);
   for(const marker of ["started-backend.json","started-frontend.json","started-api.json","completed-helper.json","internal-frontend.json","tester-completed.json"])expect(fs.existsSync(`${f.markers}/${marker}`),marker).toBe(true);
-  expect(statusByProject(deriveProjectName(f.name,"e2e"))).toEqual({containers:[],networks:[],volumes:[]});
+  const projectName=deriveProjectName(f.name,"e2e");
+  expect(statusByProject(projectName)).toEqual({containers:[],networks:[],volumes:[]});
+  expect(imagesByProject(projectName)).toEqual([]);
  },30000);
 });

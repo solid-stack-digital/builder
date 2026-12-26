@@ -3,9 +3,9 @@ import { afterEach,describe,expect,it } from "vitest";
 import { deriveProjectName } from "../../../src/utils/projectName.js";
 import { teardownCompose } from "../../../src/core/teardownCompose.js";
 import { runTest } from "../../../src/core/runners/runTest.js";
-import { dockerFixture,statusByProject,write,type DockerFixture } from "./support.js";
+import { cleanupFixtureProjects,dockerFixture,imagesByProject,statusByProject,write,type DockerFixture } from "./support.js";
 let current:DockerFixture|undefined;
-afterEach(async()=>{if(!current)return;for(const stage of ["test","e2e"]){const projectName=deriveProjectName(current.name,stage);const leftovers=statusByProject(projectName);if([...leftovers.containers,...leftovers.networks,...leftovers.volumes].length)await teardownCompose("",current.root,{projectName,removeVolumes:true,silent:true});}current=undefined;});
+afterEach(async()=>{if(!current)return;await cleanupFixtureProjects(current.root,current.name,["test","e2e"]);current=undefined;});
 describe("real V3 standalone graph",()=>{
  it("[DOC01] unit cleanup then complete E2E barrier and selected runner",async()=>{
   const f=current=dockerFixture("doc01");
@@ -17,8 +17,12 @@ describe("real V3 standalone graph",()=>{
   write(f,"mail.yml",`services:\n  mail:\n    image: ${f.image}\n    command: ["python", "/runtime/serve.py"]\n    environment:\n      ROLE: mail\n      PORT: "8025"\n      NONCE: ${f.nonce}\n      MARKER_DIR: /markers\n      READY_AFTER: started-main.json\n    volumes: ["./markers:/markers"]\n    healthcheck:\n      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8025/health',timeout=1)"]\n      interval: 1s\n      timeout: 1s\n      retries: 15\n      start_period: 10s\n`);
   write(f,"e2e/tester.yml",`services:\n  runner:\n    image: ${f.image}\n    command: ["python", "/runtime/runner.py"]\n    network_mode: host\n    environment:\n      NONCE: ${f.nonce}\n      MARKER_DIR: /markers\n      REQUIRED_MARKERS: unit-completed.json,completed-migration.json,started-main.json,started-mail.json\n    volumes: ["../markers:/markers"]\n`);
   write(f,".env.e2e","APP_MARKER='app$quote\"'\n");write(f,".env.e2e-tester","TESTER_MARKER='tester$quote\"'\n");
-  const status=await runTest({projectDir:f.root,debug:false,detach:false});expect(status).toBe(0);
+  const status=await runTest({projectDir:f.root,debug:false,detach:false,cleanImages:true});expect(status).toBe(0);
   for(const marker of ["unit-completed.json","completed-migration.json","started-main.json","started-mail.json","tester-started.json","tester-completed.json"])expect(fs.existsSync(`${f.markers}/${marker}`),marker).toBe(true);
-  for(const stage of ["test","e2e"])expect(statusByProject(deriveProjectName(f.name,stage))).toEqual({containers:[],networks:[],volumes:[]});
+  for(const stage of ["test","e2e"]){
+    const projectName=deriveProjectName(f.name,stage);
+    expect(statusByProject(projectName)).toEqual({containers:[],networks:[],volumes:[]});
+    expect(imagesByProject(projectName)).toEqual([]);
+  }
  },60000);
 });

@@ -8,6 +8,7 @@ import { compileMeshEnvironment } from "../../../../core/mesh/compileMeshEnviron
 import type { MeshDownOptions } from "../../../../core/mesh/MeshRunOptions.js";
 import { teardownCompose } from "../../../../core/teardownCompose.js";
 import { ScriptError } from "../../../../errors/ScriptError.js";
+import type { BuilderLifecycle } from "../../../../types/index.js";
 import { resolveProjectDir } from "../../../../utils/paths.js";
 import { redactYamlSecrets } from "../../../../utils/redactSecrets.js";
 import {
@@ -97,11 +98,15 @@ export async function handleMeshDown(
     : projectNamesForMeshStage(meshDir, stage);
   const uniqueProjects = Array.from(new Set(candidateProjects));
 
+  const isTestStage = stage === "test" || stage === "test-e2e";
+  const lifecycle: BuilderLifecycle = isTestStage ? "test" : stage === "prod" ? "prod" : "dev";
+
   for (const proj of uniqueProjects) {
     await teardownCompose("", meshDir, {
       projectName: proj,
       ...(runState?.projectName === proj && runState.anonymousVolumeServices ? {anonymousVolumeServices: runState.anonymousVolumeServices} : {}),
-      removeVolumes: Boolean(options.volumes),
+      removeVolumes: isTestStage ? true : Boolean(options.volumes),
+      pruneDanglingLifecycle: lifecycle,
     });
   }
 

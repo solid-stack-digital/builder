@@ -1,5 +1,19 @@
 # Changelog
 
+## 4.1.0 (source tree; publication not implied)
+
+### Added
+
+- Lifecycle ownership labels (`dev.solidstack.builder.owned=true` and `dev.solidstack.builder.lifecycle=<dev|prod|test>`) on containers, `build.labels`, and non-external networks and volumes.
+- Automatic post-teardown pruning of dangling Builder-owned images for the active lifecycle (best-effort, non-fatal).
+- `--clean-images` on `builder service up test|test-unit|test-e2e` and `builder mesh up test` to remove locally built test images immediately on teardown (`--rmi local`).
+- Extended `builder prune` with `--images`, `--all`, `--lifecycle <dev|prod|test>`, and opt-in host-wide `--build-cache` (never included in `--all`).
+
+### Changed
+
+- `dev`/`prod` teardown (`removeVolumes: false`) runs `docker compose rm -s -f -v` across all project services before `down --remove-orphans`, removing image-declared anonymous `VOLUME`s while preserving named volumes.
+- `builder service down` and `builder mesh down` for test stages (`test`, `test-unit`, `test-e2e`) now remove ephemeral test volumes by default.
+
 ## 4.0.0 (source tree; publication not implied)
 
 ### Breaking

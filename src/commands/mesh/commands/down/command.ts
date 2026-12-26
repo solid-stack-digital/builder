@@ -10,7 +10,7 @@ export const registerMeshDownCommand = (cmd: Command): void => {
     )
     .option(
       "-v, --volumes",
-      "Remove named volumes declared in the mesh configuration"
+      "Remove named volumes declared in the mesh configuration (test stages always remove ephemeral test volumes)"
     )
     .option(
       "-C, --project-dir <dir>",

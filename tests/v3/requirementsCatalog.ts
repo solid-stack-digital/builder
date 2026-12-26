@@ -134,6 +134,23 @@ export function buildV3Catalog():V3Case[]{
     ["EXP15","--out pointing to source Dockerfile (or symlink) with export header","Export refuses to overwrite source Dockerfile"],
     ["EXP16","Real Docker build of exported Dockerfile with << shift, chained global ARGs, quoted COPY --from","Docker build succeeds"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify Dockerfile export",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["CLN01","Compile dev, prod, test, e2e compositions with shorthand and object builds plus external resources","Owned and lifecycle labels appear on services, build.labels, and non-external resources"],
+    ["CLN02","Compile prod composition and run export dockerfile","build.labels does not pollute mainBuilds.buildKeys and export succeeds"],
+    ["CLN03","teardownCompose with removeVolumes: false","Runs rm -s -f -v across all project services before down --remove-orphans"],
+    ["CLN04","teardownCompose with removeImages: local and pruneDanglingLifecycle","Passes --rmi local, runs lifecycle dangling image prune, skips when silent, warns on failure"],
+    ["CLN05","buildPruneCommands across prune flag combinations","Produces exact scoped container/network/volume/image/build-cache arguments"],
+    ["CLN06","Invalid lifecycle or --lifecycle + --build-cache","Rejects with ScriptError(exitCode: 2)"],
+    ["CLN07","Runners with cleanImages true vs false","Forwards removeImages: local only when cleanImages is true and always sets pruneDanglingLifecycle"],
+    ["CLN08","Signal cleanup via registerActiveCompose","Forwards removeImages and pruneDanglingLifecycle to teardownCompose"],
+    ["CLN09","CLI --clean-images flag validation","Rejects dev/prod with exitCode 2 and accepts test stages"],
+    ["CLN10","down command volume defaults","Defaults removeVolumes to true for test stages and false for dev/prod"],
+    ["CLN11","handlePrune extended flags","Supports --images, --all, --lifecycle, --build-cache, --dry-run and rejects invalid combinations"],
+    ["CLN12","handlePrune output modes","Honors dry-run, silent mode, and logfile mode"],
+    ["CLN13","Real Docker dev teardown with removeVolumes: false","Removes image-declared anonymous volumes while preserving named volumes"],
+    ["CLN14","Real Docker E2E test cleanup and --clean-images","Removes anonymous volumes, prunes dangling test images on rebuild, and removes local images with --clean-images"],
+    ["CLN15","Real Docker builder prune --lifecycle test --images --volumes","Removes test images while preserving dev images"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify automatic Docker cleanup and scoped prune",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
   for(const line of mapping.split("\n")){
@@ -141,7 +158,7 @@ export function buildV3Catalog():V3Case[]{
     if(cols.length>=4&&cols[1]?.includes("§")){const section=cols[1]!;for(const id of expandIds(cols[2]??"")){const current=sections.get(id)??new Set<string>();current.add(section);sections.set(id,current);}}
     if(cols.length>=6&&/^\d+$/.test(cols[1]??"")){for(const [index,cases] of [[1,2],[3,4]] as const){const number=Number(cols[index]);if(!Number.isInteger(number)||number<1||number>61)continue;for(const id of expandIds(cols[cases]??"")){const current=invariants.get(id)??new Set<number>();current.add(number);invariants.set(id,current);}}}
   }
-  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13","EXP13","EXP16"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
+  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13","EXP13","EXP16","CLN13","CLN14","CLN15"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
   const tests=sourceIndex();
   return [...descriptions].sort(([a],[b])=>a.localeCompare(b)).map(([id,value])=>({id,title:value.setup,specSections:[...sections.get(id)??["verification"]],invariantIds:[...invariants.get(id)??[]].sort((a,b)=>a-b),layer:isDockerCase(id)?"D":/^(RUN|MSH|OPS|CLI)/.test(id)?"W":/^(CFG|MER|GRF|REF|ENV|PUB)/.test(id)?"U":"I",fixture:isDockerCase(id)?"tests/v3/docker":"tests/v3/support/fixtures.ts",setup:value.setup,action:value.action,expected:value.expected,testFile:tests.get(id)??""}));
 }

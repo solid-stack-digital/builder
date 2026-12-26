@@ -7,5 +7,6 @@ export type RunOptions = {
   skipBanner?: boolean | undefined;
   silenceWarnings?: boolean | undefined;
   full?: boolean | undefined;
+  cleanImages?: boolean | undefined;
 };
 
