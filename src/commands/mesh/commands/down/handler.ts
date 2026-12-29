@@ -1,6 +1,11 @@
+import fs from "node:fs";
 import path from "node:path";
+import { resolveInsideProject } from "../../../../core/config/pathSafety.js";
 import { getMeshJson } from "../../../../core/mesh/getMeshJson.js";
-import { resolveMeshSourceLocation } from "../../../../core/mesh/resolveMeshSourceLocation.js";
+import {
+  GIT_SOURCES_CACHE_RELATIVE_DIR,
+  tryResolveGitSourceCacheKey,
+} from "../../../../core/mesh/materializeGitSource.js";
 import { MESH_COMMAND_STAGES } from "../../../../core/mesh/types.js";
 import { handleServiceDown } from "../../../service/commands/down/handler.js";
 import pc from "picocolors";
@@ -9,7 +14,7 @@ import type { MeshDownOptions } from "../../../../core/mesh/MeshRunOptions.js";
 import { teardownCompose } from "../../../../core/teardownCompose.js";
 import { ScriptError } from "../../../../errors/ScriptError.js";
 import type { BuilderLifecycle } from "../../../../types/index.js";
-import { resolveProjectDir } from "../../../../utils/paths.js";
+import { canonicalPath, resolveProjectDir } from "../../../../utils/paths.js";
 import { redactYamlSecrets } from "../../../../utils/redactSecrets.js";
 import {
   clearRunState,
@@ -18,39 +23,130 @@ import {
 } from "../../../../utils/runState.js";
 import { currentOutput } from "../../../../core/output/index.js";
 
-function rootServiceEntriesForCleanup(meshDir: string): Array<{ readonly dir: string; readonly stateDir?: string; readonly gitRef?: string; readonly variant?: string }> {
+interface RootServiceCleanupEntry {
+  readonly dir: string;
+  readonly stateDir?: string;
+  readonly gitRef?: string;
+  readonly variant?: string;
+}
+
+interface OrphanedGitSourceStateEntry {
+  readonly stateDir: string;
+  readonly projectName: string;
+  readonly variant?: string;
+  readonly anonymousVolumeServices?: readonly string[];
+}
+
+function rootServiceEntriesForCleanup(meshDir: string): readonly RootServiceCleanupEntry[] {
+  let mesh;
   try {
-    const mesh = getMeshJson(meshDir);
-    const seen = new Set<string>();
-    const result: Array<{ readonly dir: string; readonly stateDir?: string; readonly gitRef?: string; readonly variant?: string }> = [];
-    for (const [name, service] of Object.entries(mesh.services).sort(([a], [b]) => a.localeCompare(b))) {
-      if (name === "tester") continue;
-      const entry = service as { source: string; gitRef?: string; variant?: string };
-      const location = resolveMeshSourceLocation({
-        meshDir,
-        sourceFile: path.join(meshDir, "mesh.json"),
-        alias: name,
-        source: entry.source,
-        ...(entry.gitRef !== undefined ? { gitRef: entry.gitRef } : {}),
-        sourceConfigPath: `services.${name}.source`,
-        ...(entry.gitRef !== undefined ? { gitRefConfigPath: `services.${name}.gitRef` } : {}),
-      });
-      const key = `${location.canonicalSourcePath}\0${entry.gitRef ?? ""}\0${entry.variant ?? ""}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      result.push({
-        dir: location.projectDir,
-        ...(location.stateDir !== location.projectDir ? { stateDir: location.stateDir } : {}),
-        ...(entry.gitRef !== undefined ? { gitRef: entry.gitRef } : {}),
-        ...(entry.variant !== undefined ? { variant: entry.variant } : {}),
-      });
-    }
-    return result;
+    mesh = getMeshJson(meshDir);
   } catch {
     // Do not parse legacy config with a permissive fallback.
     // Invalid config can still be recovered at the mesh root by saved state.
     return [];
   }
+
+  const meshPath = path.join(meshDir, "mesh.json");
+  const seen = new Set<string>();
+  const result: RootServiceCleanupEntry[] = [];
+
+  for (const [name, service] of Object.entries(mesh.services).sort(([a], [b]) => a.localeCompare(b))) {
+    if (name === "tester") continue;
+    try {
+      const entry = service as { source: string; gitRef?: string; variant?: string };
+      const resolvedSource = resolveInsideProject(meshDir, entry.source, {
+        sourceFile: meshPath,
+        configPath: `services.${name}.source`,
+      });
+      const canonicalSourcePath = canonicalPath(resolvedSource);
+      const key = `${canonicalSourcePath}\0${entry.gitRef ?? ""}\0${entry.variant ?? ""}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      if (entry.gitRef === undefined) {
+        result.push({
+          dir: resolvedSource,
+          ...(entry.variant !== undefined ? { variant: entry.variant } : {}),
+        });
+        continue;
+      }
+
+      const cacheKey = tryResolveGitSourceCacheKey({
+        meshDir,
+        sourceFile: meshPath,
+        sourcePath: entry.source,
+        gitRef: entry.gitRef,
+      });
+      if (cacheKey !== undefined) {
+        const treeDir = path.join(meshDir, GIT_SOURCES_CACHE_RELATIVE_DIR, cacheKey, "tree");
+        const stateDir = path.join(meshDir, GIT_SOURCES_CACHE_RELATIVE_DIR, cacheKey, "state");
+        const dir = fs.existsSync(path.join(treeDir, "build.json")) ? treeDir : canonicalSourcePath;
+        result.push({
+          dir,
+          stateDir,
+          gitRef: entry.gitRef,
+          ...(entry.variant !== undefined ? { variant: entry.variant } : {}),
+        });
+      } else {
+        result.push({
+          dir: canonicalSourcePath,
+          gitRef: entry.gitRef,
+          ...(entry.variant !== undefined ? { variant: entry.variant } : {}),
+        });
+      }
+    } catch {
+      // Isolate broken entries so healthy sibling services and orphaned states still tear down.
+    }
+  }
+  return result;
+}
+
+function discoverOrphanedGitSourceStates(
+  meshDir: string,
+  handledStateDirs: ReadonlySet<string>,
+): readonly OrphanedGitSourceStateEntry[] {
+  const cacheBaseDir = path.join(meshDir, GIT_SOURCES_CACHE_RELATIVE_DIR);
+  if (!fs.existsSync(cacheBaseDir)) return [];
+
+  const orphans: OrphanedGitSourceStateEntry[] = [];
+  let cacheEntries: fs.Dirent[];
+  try {
+    cacheEntries = fs.readdirSync(cacheBaseDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  for (const cacheEntry of cacheEntries) {
+    if (!cacheEntry.isDirectory()) continue;
+    const stateDir = path.join(cacheBaseDir, cacheEntry.name, "state");
+    if (handledStateDirs.has(canonicalPath(stateDir))) continue;
+
+    const builderDir = path.join(stateDir, ".builder");
+    if (!fs.existsSync(builderDir)) continue;
+    let stateFiles: fs.Dirent[];
+    try {
+      stateFiles = fs.readdirSync(builderDir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const file of stateFiles) {
+      if (!file.isFile()) continue;
+      const match = /^run(?:\.([^.]+))?\.state$/.exec(file.name);
+      if (!match) continue;
+      const variant = match[1];
+      const state = readRunState(stateDir, variant);
+      if (!state?.projectName) continue;
+      orphans.push({
+        stateDir,
+        projectName: state.projectName,
+        ...(variant !== undefined ? { variant } : {}),
+        ...(state.anonymousVolumeServices ? { anonymousVolumeServices: state.anonymousVolumeServices } : {}),
+      });
+    }
+  }
+  return orphans;
 }
 
 export async function handleMeshDown(
@@ -99,7 +195,11 @@ export async function handleMeshDown(
   }
 
   if (stage === "test") {
+    const handledStateDirs = new Set<string>();
     for (const entry of rootServiceEntriesForCleanup(meshDir)) {
+      if (entry.stateDir !== undefined) {
+        handledStateDirs.add(canonicalPath(entry.stateDir));
+      }
       const status = await handleServiceDown("test", {
         projectDir: entry.dir,
         ...(entry.stateDir !== undefined ? { stateDir: entry.stateDir } : {}),
@@ -109,6 +209,16 @@ export async function handleMeshDown(
         debug: Boolean(options.debug),
       });
       if (status !== 0) return status;
+    }
+
+    for (const orphan of discoverOrphanedGitSourceStates(meshDir, handledStateDirs)) {
+      await teardownCompose("", orphan.stateDir, {
+        projectName: orphan.projectName,
+        ...(orphan.anonymousVolumeServices ? { anonymousVolumeServices: orphan.anonymousVolumeServices } : {}),
+        removeVolumes: true,
+        pruneDanglingLifecycle: "test",
+      });
+      clearRunState(orphan.stateDir, orphan.variant);
     }
   }
 

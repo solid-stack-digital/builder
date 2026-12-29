@@ -15,6 +15,8 @@ import {
   MATERIALIZED_MARKER_FILENAME,
   materializeGitSource,
 } from "../../src/core/mesh/materializeGitSource.js";
+import type { DockerPruneSpawner } from "../../src/core/dockerPrune.js";
+import { planGitSourceCachePrune } from "../../src/core/mesh/pruneGitSourceCache.js";
 import { resolveMeshSourceLocation } from "../../src/core/mesh/resolveMeshSourceLocation.js";
 import { compileMeshComposition } from "../../src/core/mesh/compileMeshComposition.js";
 import { checkMesh } from "../../src/core/mesh/checkers/checkMesh.js";
@@ -742,10 +744,56 @@ describe("V5.1 gitRef mesh sources — pipeline, export, and prune", () => {
     });
     expect(fs.existsSync(path.join(materialized.treeDir, ".builder"))).toBe(false);
 
-    const teardownSpy = vi.spyOn(teardownModule, "teardownCompose").mockResolvedValue();
+    // Delete `.builder/git-sources/` before running `handleMeshDown("test")` and seed an orphaned Phase 1 state file:
+    fs.rmSync(path.join(meshDir, GIT_SOURCES_CACHE_RELATIVE_DIR), { recursive: true, force: true });
+    const orphanStateDir = path.join(meshDir, GIT_SOURCES_CACHE_RELATIVE_DIR, "deadbeef1234-abcdef123456/state");
+    const orphanStatePath = path.join(orphanStateDir, ".builder/run.state");
+    fs.mkdirSync(path.dirname(orphanStatePath), { recursive: true });
+    fs.writeFileSync(
+      orphanStatePath,
+      JSON.stringify({
+        version: 3,
+        projectName: "api-git-deadbee-test",
+        stage: "test-unit",
+        projectDir: orphanStateDir,
+        timestamp: new Date().toISOString(),
+      }),
+    );
+
+    const tornDownProjects: string[] = [];
+    const teardownSpy = vi.spyOn(teardownModule, "teardownCompose").mockImplementation(async (_yaml, _dir, opts) => {
+      if (opts?.projectName) tornDownProjects.push(opts.projectName);
+    });
     try {
       expect(await handleMeshDown("test", { projectDir: meshDir })).toBe(0);
-      expect(teardownSpy).toHaveBeenCalled();
+      expect(tornDownProjects).toContain("api-test");
+      expect(tornDownProjects).toContain("api-e2e");
+      expect(tornDownProjects).toContain(`api-git-${v1Sha.slice(0, 7)}-test`);
+      expect(tornDownProjects).toContain(`api-git-${v1Sha.slice(0, 7)}-e2e`);
+      expect(tornDownProjects).toContain("api-git-deadbee-test");
+      expect(fs.existsSync(path.join(materialized.treeDir, "build.json"))).toBe(false);
+      expect(fs.existsSync(orphanStatePath)).toBe(false);
+
+      // One broken gitRef entry in mesh.json must NOT skip sibling teardown:
+      tornDownProjects.length = 0;
+      fs.writeFileSync(
+        path.join(meshDir, "mesh.json"),
+        JSON.stringify(
+          {
+            name: "phase1-mesh",
+            services: {
+              tester: { compose: "./e2e.yml", service: "runner" },
+              api: { source: "./services/api" },
+              broken: { source: "../escapes-mesh", gitRef: OTHER_SHA },
+            },
+          },
+          null,
+          2,
+        ),
+      );
+      expect(await handleMeshDown("test", { projectDir: meshDir })).toBe(0);
+      expect(tornDownProjects).toContain("api-test");
+      expect(tornDownProjects).toContain("api-e2e");
     } finally {
       teardownSpy.mockRestore();
     }
@@ -921,14 +969,7 @@ describe("V5.1 gitRef mesh sources — pipeline, export, and prune", () => {
       }),
     );
 
-    const fakeSpawn = (() => ({
-      pid: 0,
-      output: [],
-      stdout: "",
-      stderr: "",
-      status: 0,
-      signal: null,
-    })) as unknown as typeof spawnSync;
+    const fakeSpawn: DockerPruneSpawner = () => ({ status: 0, stdout: "", stderr: "" });
 
     await handlePrune({ projectDir: meshDir, lifecycle: "test" }, fakeSpawn);
     expect(fs.existsSync(path.join(cacheBase, staleKey))).toBe(true);
@@ -943,5 +984,28 @@ describe("V5.1 gitRef mesh sources — pipeline, export, and prune", () => {
     expect(fs.existsSync(path.join(cacheBase, phase1Key))).toBe(true);
 
     expect(await handlePrune({ projectDir: nonMeshDir }, fakeSpawn)).toBe(0);
+
+    // Per-stage resilience: valid prod gitRef stays protected even when e2e overlay has an immutability error:
+    fs.writeFileSync(
+      path.join(meshDir, "mesh.json"),
+      JSON.stringify(
+        {
+          name: "prune-mesh",
+          services: {
+            tester: { compose: "./e2e.yml", service: "runner" },
+            "api-prev": { source: "./services/api", gitRef: activeSha },
+          },
+          e2e: {
+            services: {
+              "api-prev": { gitRef: OTHER_SHA },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    const resilientPlan = planGitSourceCachePrune(meshDir);
+    expect(resilientPlan?.referencedKeys.has(activeKey)).toBe(true);
   });
 });

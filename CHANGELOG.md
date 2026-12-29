@@ -10,6 +10,10 @@
 - `builder mesh export dockerfile --json` now emits `"gitRef": <sha|null>` with `"context"` pointing to `.builder/git-sources/<key>/tree` (`service export dockerfile --json` is unchanged).
 - `builder prune` now supports `-C, --project-dir <dir>` and cleans stale `.builder/git-sources/` snapshots not referenced by `mesh.json` or active run states when `--lifecycle` is omitted (honors `--dry-run`; skipped when `--lifecycle` is set).
 
+### Changed
+
+- `builder mesh up test` Phase 1 deduplicates identical `(canonicalSourcePath, gitRef, variant)` base entries while keeping distinct Phase 2 mesh identities.
+
 ## 5.0.0 (source tree; publication not implied)
 
 ### Breaking

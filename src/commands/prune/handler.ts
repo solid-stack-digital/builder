@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   parseBuilderLifecycle,
   pruneBuilderResources,
+  type DockerPruneSpawner,
   type PruneOptions,
 } from "../../core/dockerPrune.js";
 
@@ -17,7 +18,7 @@ export interface PruneCliOptions {
 
 export async function handlePrune(
   options: PruneCliOptions = {},
-  spawn: typeof spawnSync = spawnSync,
+  spawn: DockerPruneSpawner = spawnSync,
 ): Promise<number> {
   const parsed: PruneOptions = {
     volumes: Boolean(options.volumes),
