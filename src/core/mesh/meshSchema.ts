@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { BUILDER_IDENTIFIER_PATTERN } from "../config/constants.js";
 import { mainOverlaySchema, ordinaryOverlaySchema, testerOverlaySchema, testerServiceSchema } from "../buildSchema.js";
+import { GIT_COMMIT_SHA_PATTERN } from "./types.js";
 const identifier = z.string().regex(BUILDER_IDENTIFIER_PATTERN);
 const nonblank = z.string().min(1).refine(value => value.trim().length > 0, "must not be blank");
 const meshRequisites=z.record(z.string().regex(/^(?:source\.)?[a-z][a-z0-9-]*$/),z.union([z.enum(["requirement","dependency","prerequisite"]),z.literal(false)]));
@@ -27,7 +28,7 @@ const extendsSchema = z.record(identifier, z.unknown()).superRefine((value, cont
     if (!parsed.success) for (const issue of parsed.error.issues) context.addIssue({ ...issue, path: [key, ...issue.path] });
   }
 });
-export const meshSourceSchema = z.object({ source: nonblank, variant: identifier.optional(), extends: extendsSchema.optional(), publish: z.array(z.string()).optional() }).strict();
+export const meshSourceSchema = z.object({ source: nonblank, gitRef: z.string().regex(GIT_COMMIT_SHA_PATTERN, "gitRef must be a full 40-character lowercase hexadecimal commit SHA").optional(), variant: identifier.optional(), extends: extendsSchema.optional(), publish: z.array(z.string()).optional() }).strict();
 export const meshSourceOverlaySchema = meshSourceSchema.partial().strict();
 const services = (overlay: boolean) => z.record(identifier, z.unknown()).superRefine((value, context) => {
   if (!overlay) {

@@ -209,6 +209,16 @@ export function buildV3Catalog():V3Case[]{
     ["EXP26","CLI rejects mesh tester with --service and export dockerfile with --silent","Exit code 2"],
     ["EXP27","Real Docker build of exported dormant ordinary module and mesh tester via --json","JSON parses cleanly and built images emit baked ARGs"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5 generalized Dockerfile export",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["GIT01","meshSchema and generated mesh-schema.json enforce 40-char lowercase hex gitRef","Accepts valid SHA and rejects refs, short SHAs, uppercase, and URLs"],
+    ["GIT02","resolveMeshStage enforces gitRef immutability across overlays while allowing stage-added sources","Throws ConfigError on overlay gitRef change/addition"],
+    ["GIT03","materializeGitSource extracts exact committed files, executable bits, reuses cache, and works in linked git worktrees","Writes tree/ and .materialized deterministically across worktrees"],
+    ["GIT04","materializeGitSource ignores .gitattributes export-ignore rules and extracts committed files verbatim","Dockerfile and tests/ files remain present in materialized tree/"],
+    ["GIT05","materializeGitSource resolves historical source path even after directory is deleted at HEAD","Extracts deleted historical directory verbatim"],
+    ["GIT06","materializeGitSource rejects non-git dir, missing git binary, missing commit with shallow-clone hint, path escapes, missing build.json, and escaping symlinks","Throws ConfigError and cleans up sibling .tmp-* directories"],
+    ["GIT07","materializeGitSource extracts initialized 160000 submodules (including renamed .gitmodules name) and rejects uninitialized or missing submodule commits","Resolves <gitCommonDir>/modules/<name> or fails fast with ConfigError"],
+    ["GIT08","resolveMeshSourceLocation returns working-tree paths without gitRef and isolated tree/state dirs with gitRef","Separates immutable tree/ from mutable state/"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify v5.1 gitRef mesh source schema and materialization",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
   for(const line of mapping.split("\n")){
