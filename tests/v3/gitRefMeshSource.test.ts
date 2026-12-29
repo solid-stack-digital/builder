@@ -25,6 +25,7 @@ import { handleMeshDown } from "../../src/commands/mesh/commands/down/handler.js
 import { handlePrune } from "../../src/commands/prune/handler.js";
 import { runCli } from "../../src/cli.js";
 import * as teardownModule from "../../src/core/teardownCompose.js";
+import { persistHostPortAllocations } from "../../src/core/config/hostPorts.js";
 import { ConfigError } from "../../src/errors/ConfigError.js";
 import { basicDockerfile, fixtureDir } from "./support/fixtures.js";
 
@@ -315,6 +316,17 @@ describe("V5.1 gitRef mesh sources — schema and materialization", () => {
     fs.symlinkSync("link1/..", path.join(repoDir, "services/chain-esc/sub/link2"));
     const chainedSymlinkSha = commitAll(repoDir, "chained escaping symlink");
 
+    fs.mkdirSync(path.join(repoDir, "services/dangling-chain-esc/sub"), { recursive: true });
+    writeServiceFiles(path.join(repoDir, "services/dangling-chain-esc"));
+    fs.symlinkSync("..", path.join(repoDir, "services/dangling-chain-esc/sub/link1"));
+    fs.symlinkSync("link1/../nonexistent", path.join(repoDir, "services/dangling-chain-esc/sub/link2"));
+    const danglingChainSymlinkSha = commitAll(repoDir, "dangling chained escaping symlink");
+
+    fs.mkdirSync(path.join(repoDir, "services/dangling-safe/sub"), { recursive: true });
+    writeServiceFiles(path.join(repoDir, "services/dangling-safe"));
+    fs.symlinkSync("../missing-internal", path.join(repoDir, "services/dangling-safe/sub/safe-link"));
+    const danglingSafeSha = commitAll(repoDir, "dangling safe internal symlink");
+
     fs.mkdirSync(path.join(repoDir, "services/loop-esc"), { recursive: true });
     writeServiceFiles(path.join(repoDir, "services/loop-esc"));
     fs.symlinkSync("b", path.join(repoDir, "services/loop-esc/a"));
@@ -366,6 +378,15 @@ describe("V5.1 gitRef mesh sources — schema and materialization", () => {
     expect(() =>
       materializeGitSource({ ...baseReq, sourcePath: "./services/chain-esc", gitRef: chainedSymlinkSha }),
     ).toThrow(/symlink|escapes/i);
+    expect(() =>
+      materializeGitSource({ ...baseReq, sourcePath: "./services/dangling-chain-esc", gitRef: danglingChainSymlinkSha }),
+    ).toThrow(/symlink|escapes/i);
+    const safeDangling = materializeGitSource({
+      ...baseReq,
+      sourcePath: "./services/dangling-safe",
+      gitRef: danglingSafeSha,
+    });
+    expect(fs.lstatSync(path.join(safeDangling.treeDir, "sub/safe-link")).isSymbolicLink()).toBe(true);
     expect(() =>
       materializeGitSource({ ...baseReq, sourcePath: "./services/loop-esc", gitRef: loopSymlinkSha }),
     ).toThrow(/symlink|cycle|loop|escapes/i);
@@ -744,8 +765,13 @@ describe("V5.1 gitRef mesh sources — pipeline, export, and prune", () => {
     });
     expect(fs.existsSync(path.join(materialized.treeDir, ".builder"))).toBe(false);
 
-    // Delete `.builder/git-sources/` before running `handleMeshDown("test")` and seed an orphaned Phase 1 state file:
+    // Delete `.builder/git-sources/` before running `handleMeshDown("test")` and seed both a corrupt and valid orphaned Phase 1 state file:
     fs.rmSync(path.join(meshDir, GIT_SOURCES_CACHE_RELATIVE_DIR), { recursive: true, force: true });
+    const corruptOrphanStateDir = path.join(meshDir, GIT_SOURCES_CACHE_RELATIVE_DIR, "000000000000-000000000000/state");
+    const corruptOrphanStatePath = path.join(corruptOrphanStateDir, ".builder/run.state");
+    fs.mkdirSync(path.dirname(corruptOrphanStatePath), { recursive: true });
+    fs.writeFileSync(corruptOrphanStatePath, "{ corrupt json");
+
     const orphanStateDir = path.join(meshDir, GIT_SOURCES_CACHE_RELATIVE_DIR, "deadbeef1234-abcdef123456/state");
     const orphanStatePath = path.join(orphanStateDir, ".builder/run.state");
     fs.mkdirSync(path.dirname(orphanStatePath), { recursive: true });
@@ -756,9 +782,11 @@ describe("V5.1 gitRef mesh sources — pipeline, export, and prune", () => {
         projectName: "api-git-deadbee-test",
         stage: "test-unit",
         projectDir: orphanStateDir,
+        allocatedEndpointKeys: ["main.endpoints.http"],
         timestamp: new Date().toISOString(),
       }),
     );
+    persistHostPortAllocations(orphanStateDir, new Map([["main.endpoints.http", 20456]]));
 
     const tornDownProjects: string[] = [];
     const teardownSpy = vi.spyOn(teardownModule, "teardownCompose").mockImplementation(async (_yaml, _dir, opts) => {
@@ -773,6 +801,7 @@ describe("V5.1 gitRef mesh sources — pipeline, export, and prune", () => {
       expect(tornDownProjects).toContain("api-git-deadbee-test");
       expect(fs.existsSync(path.join(materialized.treeDir, "build.json"))).toBe(false);
       expect(fs.existsSync(orphanStatePath)).toBe(false);
+      expect(fs.existsSync(path.join(orphanStateDir, ".builder/port-allocations.json"))).toBe(false);
 
       // One broken gitRef entry in mesh.json must NOT skip sibling teardown:
       tornDownProjects.length = 0;

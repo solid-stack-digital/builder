@@ -139,31 +139,28 @@ export function assertSafeSymlinkTarget(
 
 const MAX_SYMLINK_HOPS = 40;
 
-function resolveNativePathWithDanglingFallback(rawPath: string, hopsRemaining: number): string {
-  if (hopsRemaining <= 0) {
-    throw new Error("ELOOP: too many levels of symbolic links");
-  }
-  const absolute = path.resolve(rawPath);
-  try {
-    return realpathSync.native(absolute);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  }
+function splitRawPathSegments(rawPath: string): readonly string[] {
+  return rawPath.split(/[\\/]+/).filter((segment) => segment.length > 0);
+}
 
-  // Walk path components without lexically collapsing `link/..`.
-  const parsed = path.parse(rawPath);
-  const rest = path.isAbsolute(rawPath) ? rawPath.slice(parsed.root.length) : rawPath;
-  const parts = rest.split(/[\\/]+/).filter((part) => part.length > 0);
-  let current = path.isAbsolute(rawPath) ? parsed.root : process.cwd();
+function resolveSymlinkSegments(
+  startDir: string,
+  initialSegments: readonly string[],
+  maxHops: number,
+): string {
+  let current = startDir;
+  const queue: string[] = [...initialSegments];
+  let hopsRemaining = maxHops;
 
-  for (let i = 0; i < parts.length; i += 1) {
-    const part = parts[i];
-    if (part === undefined || part === ".") continue;
-    if (part === "..") {
+  while (queue.length > 0) {
+    const segment = queue.shift();
+    if (segment === undefined || segment === ".") continue;
+    if (segment === "..") {
       current = path.dirname(current);
       continue;
     }
-    const next = path.join(current, part);
+
+    const next = path.join(current, segment);
     let isLink = false;
     try {
       isLink = lstatSync(next).isSymbolicLink();
@@ -172,14 +169,26 @@ function resolveNativePathWithDanglingFallback(rawPath: string, hopsRemaining: n
       current = next;
       continue;
     }
+
     if (isLink) {
+      hopsRemaining -= 1;
+      if (hopsRemaining < 0) {
+        throw new Error("ELOOP: too many levels of symbolic links");
+      }
       const linkTarget = readlinkSync(next);
-      const targetBase = path.isAbsolute(linkTarget) ? linkTarget : path.join(current, linkTarget);
-      const resolvedLink = resolveNativePathWithDanglingFallback(targetBase, hopsRemaining - 1);
-      const remaining = parts.slice(i + 1);
-      if (remaining.length === 0) return resolvedLink;
-      return resolveNativePathWithDanglingFallback(path.join(resolvedLink, ...remaining), hopsRemaining - 1);
+      let targetSegments: readonly string[];
+      if (isAbsoluteLinkTarget(linkTarget) || path.isAbsolute(linkTarget)) {
+        const parsedRoot = path.parse(linkTarget).root;
+        current = parsedRoot || path.sep;
+        const rootStripped = parsedRoot ? linkTarget.slice(parsedRoot.length) : linkTarget;
+        targetSegments = splitRawPathSegments(rootStripped);
+      } else {
+        targetSegments = splitRawPathSegments(linkTarget);
+      }
+      queue.unshift(...targetSegments);
+      continue;
     }
+
     current = next;
   }
 
@@ -195,7 +204,11 @@ export function assertResolvedTreeSymlinksSafe(
   for (const entryRelativePath of symlinkRelativePaths) {
     let resolved: string;
     try {
-      resolved = resolveNativePathWithDanglingFallback(path.join(canonicalRoot, entryRelativePath), MAX_SYMLINK_HOPS);
+      resolved = resolveSymlinkSegments(
+        canonicalRoot,
+        splitRawPathSegments(entryRelativePath),
+        MAX_SYMLINK_HOPS,
+      );
     } catch {
       throw new ConfigError({
         sourceFile: errorContext.sourceFile,
