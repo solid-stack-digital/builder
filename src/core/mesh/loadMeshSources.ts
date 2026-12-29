@@ -61,13 +61,14 @@ export function loadMeshSources(mesh: EffectiveMeshConfig, stage: MeshConfigStag
     }
     const declared = declaredVariantNames(buildJson);
     const variantPath = entry.variantOrigin?.configPath ?? `${entry.origin.configPath}.variant`;
+    const gitRefNote = entry.gitRef !== undefined ? ` (gitRef ${entry.gitRef})` : "";
     if (declared.length > 0 && entry.variant === undefined) {
       throw new ConfigError({
         sourceFile: mesh.sourceFile,
         configPath: variantPath,
         stage,
         composition: "mesh",
-        reason: `Mesh source "${root}" references ${path.join(projectDir, "build.json")} which declares variants (${declared.join(", ")}); specify "variant"`,
+        reason: `Mesh source "${root}"${gitRefNote} references ${path.join(projectDir, "build.json")} which declares variants (${declared.join(", ")}); specify "variant"`,
       });
     }
     if (declared.length > 0 && entry.variant !== undefined && !declared.includes(entry.variant)) {
@@ -77,7 +78,7 @@ export function loadMeshSources(mesh: EffectiveMeshConfig, stage: MeshConfigStag
         stage,
         composition: "mesh",
         value: entry.variant,
-        reason: `Unknown variant "${entry.variant}" for mesh source "${root}"; valid variants: ${declared.join(", ")}`,
+        reason: `Unknown variant "${entry.variant}" for mesh source "${root}"${gitRefNote}; valid variants: ${declared.join(", ")}`,
       });
     }
     if (declared.length === 0 && entry.variant !== undefined) {
@@ -87,7 +88,7 @@ export function loadMeshSources(mesh: EffectiveMeshConfig, stage: MeshConfigStag
         stage,
         composition: "mesh",
         value: entry.variant,
-        reason: `Mesh source "${root}" specifies variant "${entry.variant}", but ${path.join(projectDir, "build.json")} declares no variants`,
+        reason: `Mesh source "${root}"${gitRefNote} specifies variant "${entry.variant}", but ${path.join(projectDir, "build.json")} declares no variants`,
       });
     }
     let resolvedBuild: EffectiveBuildConfig;

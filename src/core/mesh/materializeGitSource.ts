@@ -6,6 +6,8 @@ import { canonicalPath } from "../../utils/paths.js";
 import { resolveInsideProject } from "../config/pathSafety.js";
 import { defaultGitCommandRunner, type GitCommandRunner } from "./gitCommandRunner.js";
 import {
+  assertResolvedTreeSymlinksSafe,
+  assertSafeSubmoduleGitDir,
   assertSafeSymlinkTarget,
   computeGitSourceCacheKey,
   parseGitModulesContent,
@@ -15,6 +17,7 @@ import {
 
 export const GIT_SOURCES_CACHE_RELATIVE_DIR = ".builder/git-sources";
 export const MATERIALIZED_MARKER_FILENAME = ".materialized";
+const GIT_BATCH_CHUNK_SIZE = 200;
 
 export interface MaterializeGitSourceRequest {
   readonly meshDir: string;
@@ -56,6 +59,7 @@ interface ResolvedExtractionUnit {
   readonly targetPrefix: string;
   readonly modulesBaseDir: string;
   readonly submoduleEntries: readonly ParsedGitSubmoduleEntry[];
+  readonly entries: readonly GitTreeEntry[];
 }
 
 interface ExtractionPlan {
@@ -91,11 +95,20 @@ function assertGitAvailable(
   request: MaterializeGitSourceRequest,
 ): void {
   if (!result.spawnError) return;
+  const errno = (result.spawnError as NodeJS.ErrnoException).code;
+  if (errno === "ENOENT") {
+    throwConfigError(
+      request,
+      request.gitRefConfigPath,
+      request.gitRef,
+      `Local git executable is required to resolve gitRef '${request.gitRef}' for mesh source '${request.alias}': ${result.spawnError.message}`,
+    );
+  }
   throwConfigError(
     request,
     request.gitRefConfigPath,
     request.gitRef,
-    `Local git executable is required to resolve gitRef '${request.gitRef}' for mesh source '${request.alias}': ${result.spawnError.message}`,
+    `Git command failed while resolving gitRef '${request.gitRef}' for mesh source '${request.alias}': ${result.spawnError.message}`,
   );
 }
 
@@ -231,13 +244,6 @@ function listTreeEntries(
   return parseLsTreeEntries(result.stdout);
 }
 
-function resolveSubmoduleGitDir(
-  modulesBaseDir: string,
-  submoduleName: string,
-): string {
-  return path.join(modulesBaseDir, ...submoduleName.split("/"));
-}
-
 function collectSubmoduleUnitsRecursive(
   runner: GitCommandRunner,
   parentUnit: ResolvedExtractionUnit,
@@ -246,8 +252,7 @@ function collectSubmoduleUnitsRecursive(
   units: ResolvedExtractionUnit[],
   resolvedSubmoduleRefs: Map<string, string>,
 ): void {
-  const entries = listTreeEntries(runner, parentUnit.gitDir, parentUnit.treeSpec, true, request);
-  for (const entry of entries) {
+  for (const entry of parentUnit.entries) {
     if (entry.mode !== "160000" || entry.type !== "commit") continue;
     const repoSubmodulePath = parentRepoSubmodulePrefix
       ? `${parentRepoSubmodulePrefix}/${entry.relativePath}`
@@ -256,7 +261,11 @@ function collectSubmoduleUnitsRecursive(
       ? `${parentUnit.targetPrefix}/${entry.relativePath}`
       : entry.relativePath;
     const submoduleName = resolveSubmoduleNameForPath(parentUnit.submoduleEntries, repoSubmodulePath);
-    const submoduleGitDir = resolveSubmoduleGitDir(parentUnit.modulesBaseDir, submoduleName);
+    const submoduleGitDir = assertSafeSubmoduleGitDir(parentUnit.modulesBaseDir, submoduleName, {
+      sourceFile: request.sourceFile,
+      configPath: request.gitRefConfigPath,
+      ...(request.stage ? { stage: request.stage } : {}),
+    });
     if (!fs.existsSync(submoduleGitDir)) {
       throwConfigError(
         request,
@@ -267,6 +276,7 @@ function collectSubmoduleUnitsRecursive(
     }
     assertLocalCommit(runner, submoduleGitDir, entry.oid, request, `Submodule '${repoSubmodulePath}'`);
     const childModulesEntries = readGitModulesEntries(runner, submoduleGitDir, entry.oid, request.meshDir);
+    const childEntries = listTreeEntries(runner, submoduleGitDir, entry.oid, true, request);
     const childUnit: ResolvedExtractionUnit = {
       gitDir: submoduleGitDir,
       commitSha: entry.oid,
@@ -274,6 +284,7 @@ function collectSubmoduleUnitsRecursive(
       targetPrefix,
       modulesBaseDir: path.join(submoduleGitDir, "modules"),
       submoduleEntries: childModulesEntries,
+      entries: childEntries,
     };
     units.push(childUnit);
     resolvedSubmoduleRefs.set(targetPrefix, entry.oid);
@@ -291,6 +302,7 @@ function buildExtractionPlan(request: MaterializeGitSourceRequest, runner: GitCo
   const units: ResolvedExtractionUnit[] = [];
 
   if (!repoRelativePath) {
+    const rootEntries = listTreeEntries(runner, repoInfo.gitCommonDir, request.gitRef, true, request);
     const rootUnit: ResolvedExtractionUnit = {
       gitDir: repoInfo.gitCommonDir,
       commitSha: request.gitRef,
@@ -298,12 +310,13 @@ function buildExtractionPlan(request: MaterializeGitSourceRequest, runner: GitCo
       targetPrefix: "",
       modulesBaseDir: path.join(repoInfo.gitCommonDir, "modules"),
       submoduleEntries: rootGitModules,
+      entries: rootEntries,
     };
     units.push(rootUnit);
     collectSubmoduleUnitsRecursive(runner, rootUnit, "", request, units, resolvedSubmoduleRefs);
   } else {
     const parentLookup = runner(
-      ["--git-dir", repoInfo.gitCommonDir, "ls-tree", "-z", request.gitRef, repoRelativePath],
+      ["--git-dir", repoInfo.gitCommonDir, "ls-tree", "-z", request.gitRef, "--", repoRelativePath],
       { cwd: request.meshDir },
     );
     assertGitAvailable(parentLookup, request);
@@ -327,7 +340,11 @@ function buildExtractionPlan(request: MaterializeGitSourceRequest, runner: GitCo
     }
     if (targetEntry.mode === "160000" && targetEntry.type === "commit") {
       const submoduleName = resolveSubmoduleNameForPath(rootGitModules, repoRelativePath);
-      const submoduleGitDir = resolveSubmoduleGitDir(path.join(repoInfo.gitCommonDir, "modules"), submoduleName);
+      const submoduleGitDir = assertSafeSubmoduleGitDir(path.join(repoInfo.gitCommonDir, "modules"), submoduleName, {
+        sourceFile: request.sourceFile,
+        configPath: request.gitRefConfigPath,
+        ...(request.stage ? { stage: request.stage } : {}),
+      });
       if (!fs.existsSync(submoduleGitDir)) {
         throwConfigError(
           request,
@@ -338,6 +355,7 @@ function buildExtractionPlan(request: MaterializeGitSourceRequest, runner: GitCo
       }
       assertLocalCommit(runner, submoduleGitDir, targetEntry.oid, request, `Submodule '${repoRelativePath}'`);
       const childGitModules = readGitModulesEntries(runner, submoduleGitDir, targetEntry.oid, request.meshDir);
+      const childEntries = listTreeEntries(runner, submoduleGitDir, targetEntry.oid, true, request);
       const submoduleUnit: ResolvedExtractionUnit = {
         gitDir: submoduleGitDir,
         commitSha: targetEntry.oid,
@@ -345,18 +363,22 @@ function buildExtractionPlan(request: MaterializeGitSourceRequest, runner: GitCo
         targetPrefix: "",
         modulesBaseDir: path.join(submoduleGitDir, "modules"),
         submoduleEntries: childGitModules,
+        entries: childEntries,
       };
       units.push(submoduleUnit);
       resolvedSubmoduleRefs.set("", targetEntry.oid);
       collectSubmoduleUnitsRecursive(runner, submoduleUnit, "", request, units, resolvedSubmoduleRefs);
     } else if (targetEntry.type === "tree") {
+      const treeSpec = `${request.gitRef}:${repoRelativePath}`;
+      const rootEntries = listTreeEntries(runner, repoInfo.gitCommonDir, treeSpec, true, request);
       const rootUnit: ResolvedExtractionUnit = {
         gitDir: repoInfo.gitCommonDir,
         commitSha: request.gitRef,
-        treeSpec: `${request.gitRef}:${repoRelativePath}`,
+        treeSpec,
         targetPrefix: "",
         modulesBaseDir: path.join(repoInfo.gitCommonDir, "modules"),
         submoduleEntries: rootGitModules,
+        entries: rootEntries,
       };
       units.push(rootUnit);
       collectSubmoduleUnitsRecursive(runner, rootUnit, repoRelativePath, request, units, resolvedSubmoduleRefs);
@@ -384,50 +406,53 @@ function readBatchObjects(
   const map = new Map<string, BatchObjectRecord>();
   if (uniqueOids.length === 0) return map;
 
-  const input = `${uniqueOids.join("\n")}\n`;
-  const result = runner(["--git-dir", gitDir, "cat-file", "--batch"], { cwd: request.meshDir, input });
-  assertGitAvailable(result, request);
-  if (result.status !== 0) {
-    throwConfigError(
-      request,
-      request.gitRefConfigPath,
-      request.gitRef,
-      `Failed to read git objects from '${gitDir}': ${result.stderr.trim()}`,
-    );
-  }
-
-  const buf = result.stdout;
-  let offset = 0;
-  while (offset < buf.length) {
-    const newlineIndex = buf.indexOf(0x0a, offset);
-    if (newlineIndex === -1) break;
-    const headerLine = buf.subarray(offset, newlineIndex).toString("utf8");
-    offset = newlineIndex + 1;
-    const parts = headerLine.split(" ");
-    const oid = parts[0];
-    const type = parts[1];
-    const rawSize = parts[2];
-    if (!oid || !type) {
-      throwConfigError(request, request.gitRefConfigPath, request.gitRef, `Malformed git cat-file header: '${headerLine}'`);
-    }
-    if (type === "missing") {
+  for (let start = 0; start < uniqueOids.length; start += GIT_BATCH_CHUNK_SIZE) {
+    const chunk = uniqueOids.slice(start, start + GIT_BATCH_CHUNK_SIZE);
+    const input = `${chunk.join("\n")}\n`;
+    const result = runner(["--git-dir", gitDir, "cat-file", "--batch"], { cwd: request.meshDir, input });
+    assertGitAvailable(result, request);
+    if (result.status !== 0) {
       throwConfigError(
         request,
         request.gitRefConfigPath,
-        oid,
-        `Git object '${oid}' is missing from local object store '${gitDir}'`,
+        request.gitRef,
+        `Failed to read git objects from '${gitDir}': ${result.stderr.trim()}`,
       );
     }
-    const size = Number.parseInt(rawSize ?? "", 10);
-    if (!Number.isFinite(size) || size < 0 || offset + size > buf.length) {
-      throwConfigError(request, request.gitRefConfigPath, oid, `Malformed git cat-file payload for object '${oid}'`);
+
+    const buf = result.stdout;
+    let offset = 0;
+    while (offset < buf.length) {
+      const newlineIndex = buf.indexOf(0x0a, offset);
+      if (newlineIndex === -1) break;
+      const headerLine = buf.subarray(offset, newlineIndex).toString("utf8");
+      offset = newlineIndex + 1;
+      const parts = headerLine.split(" ");
+      const oid = parts[0];
+      const type = parts[1];
+      const rawSize = parts[2];
+      if (!oid || !type) {
+        throwConfigError(request, request.gitRefConfigPath, request.gitRef, `Malformed git cat-file header: '${headerLine}'`);
+      }
+      if (type === "missing") {
+        throwConfigError(
+          request,
+          request.gitRefConfigPath,
+          oid,
+          `Git object '${oid}' is missing from local object store '${gitDir}'`,
+        );
+      }
+      const size = Number.parseInt(rawSize ?? "", 10);
+      if (!Number.isFinite(size) || size < 0 || offset + size > buf.length) {
+        throwConfigError(request, request.gitRefConfigPath, oid, `Malformed git cat-file payload for object '${oid}'`);
+      }
+      const content = buf.subarray(offset, offset + size);
+      offset += size;
+      if (offset < buf.length && buf[offset] === 0x0a) {
+        offset += 1;
+      }
+      map.set(oid, { oid, type, content });
     }
-    const content = buf.subarray(offset, offset + size);
-    offset += size;
-    if (offset < buf.length && buf[offset] === 0x0a) {
-      offset += 1;
-    }
-    map.set(oid, { oid, type, content });
   }
   return map;
 }
@@ -437,9 +462,8 @@ function extractUnitIntoTree(
   unit: ResolvedExtractionUnit,
   treeDir: string,
   request: MaterializeGitSourceRequest,
-): void {
-  const entries = listTreeEntries(runner, unit.gitDir, unit.treeSpec, true, request);
-  const blobEntries = entries.filter((entry) => entry.type === "blob");
+): readonly string[] {
+  const blobEntries = unit.entries.filter((entry) => entry.type === "blob");
   const objects = readBatchObjects(
     runner,
     unit.gitDir,
@@ -462,6 +486,7 @@ function extractUnitIntoTree(
     });
   }
 
+  const writtenSymlinks: string[] = [];
   fs.mkdirSync(treeDir, { recursive: true });
   for (const entry of blobEntries) {
     const obj = objects.get(entry.oid);
@@ -473,12 +498,14 @@ function extractUnitIntoTree(
     fs.mkdirSync(path.dirname(destination), { recursive: true });
     if (entry.mode === "120000") {
       fs.symlinkSync(obj.content.toString("utf8"), destination);
+      writtenSymlinks.push(targetRelativePath);
     } else {
       fs.writeFileSync(destination, obj.content);
       const fileMode = entry.mode === "100755" ? 0o755 : 0o644;
       fs.chmodSync(destination, fileMode);
     }
   }
+  return writtenSymlinks;
 }
 
 export function materializeGitSource(request: MaterializeGitSourceRequest): MaterializedGitSource {
@@ -509,9 +536,15 @@ export function materializeGitSource(request: MaterializeGitSourceRequest): Mate
   try {
     fs.mkdirSync(tempTreeDir, { recursive: true });
     fs.mkdirSync(tempStateDir, { recursive: true });
+    const writtenSymlinks: string[] = [];
     for (const unit of plan.units) {
-      extractUnitIntoTree(runner, unit, tempTreeDir, request);
+      writtenSymlinks.push(...extractUnitIntoTree(runner, unit, tempTreeDir, request));
     }
+    assertResolvedTreeSymlinksSafe(tempTreeDir, writtenSymlinks, {
+      sourceFile: request.sourceFile,
+      configPath: request.sourceConfigPath,
+      ...(request.stage ? { stage: request.stage } : {}),
+    });
     const buildJsonPath = path.join(tempTreeDir, "build.json");
     if (!fs.existsSync(buildJsonPath) || !fs.statSync(buildJsonPath).isFile()) {
       throwConfigError(

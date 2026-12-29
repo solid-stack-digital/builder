@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
+import { lstatSync, readlinkSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { ConfigError } from "../../errors/ConfigError.js";
+import { isPathInside } from "../../utils/paths.js";
 
 export interface ParsedGitSubmoduleEntry {
   readonly name: string;
@@ -91,6 +93,17 @@ export function assertSafeSymlinkTarget(
   rawLinkTarget: string,
   errorContext: SymlinkErrorContext,
 ): void {
+  if (rawLinkTarget.trim().length === 0) {
+    throw new ConfigError({
+      sourceFile: errorContext.sourceFile,
+      configPath: errorContext.configPath,
+      ...(errorContext.stage ? { stage: errorContext.stage } : {}),
+      composition: "mesh",
+      value: rawLinkTarget,
+      reason: `Committed symlink '${entryRelativePath}' has an empty target`,
+    });
+  }
+
   if (isAbsoluteLinkTarget(rawLinkTarget)) {
     throw new ConfigError({
       sourceFile: errorContext.sourceFile,
@@ -122,6 +135,127 @@ export function assertSafeSymlinkTarget(
       reason: `Committed symlink '${entryRelativePath}' escapes materialized source root`,
     });
   }
+}
+
+const MAX_SYMLINK_HOPS = 40;
+
+function resolveNativePathWithDanglingFallback(rawPath: string, hopsRemaining: number): string {
+  if (hopsRemaining <= 0) {
+    throw new Error("ELOOP: too many levels of symbolic links");
+  }
+  const absolute = path.resolve(rawPath);
+  try {
+    return realpathSync.native(absolute);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+
+  // Walk path components without lexically collapsing `link/..`.
+  const parsed = path.parse(rawPath);
+  const rest = path.isAbsolute(rawPath) ? rawPath.slice(parsed.root.length) : rawPath;
+  const parts = rest.split(/[\\/]+/).filter((part) => part.length > 0);
+  let current = path.isAbsolute(rawPath) ? parsed.root : process.cwd();
+
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (part === undefined || part === ".") continue;
+    if (part === "..") {
+      current = path.dirname(current);
+      continue;
+    }
+    const next = path.join(current, part);
+    let isLink = false;
+    try {
+      isLink = lstatSync(next).isSymbolicLink();
+    } catch (statError) {
+      if ((statError as NodeJS.ErrnoException).code !== "ENOENT") throw statError;
+      current = next;
+      continue;
+    }
+    if (isLink) {
+      const linkTarget = readlinkSync(next);
+      const targetBase = path.isAbsolute(linkTarget) ? linkTarget : path.join(current, linkTarget);
+      const resolvedLink = resolveNativePathWithDanglingFallback(targetBase, hopsRemaining - 1);
+      const remaining = parts.slice(i + 1);
+      if (remaining.length === 0) return resolvedLink;
+      return resolveNativePathWithDanglingFallback(path.join(resolvedLink, ...remaining), hopsRemaining - 1);
+    }
+    current = next;
+  }
+
+  return current;
+}
+
+export function assertResolvedTreeSymlinksSafe(
+  treeRoot: string,
+  symlinkRelativePaths: readonly string[],
+  errorContext: SymlinkErrorContext,
+): void {
+  const canonicalRoot = realpathSync.native(path.resolve(treeRoot));
+  for (const entryRelativePath of symlinkRelativePaths) {
+    let resolved: string;
+    try {
+      resolved = resolveNativePathWithDanglingFallback(path.join(canonicalRoot, entryRelativePath), MAX_SYMLINK_HOPS);
+    } catch {
+      throw new ConfigError({
+        sourceFile: errorContext.sourceFile,
+        configPath: errorContext.configPath,
+        ...(errorContext.stage ? { stage: errorContext.stage } : {}),
+        composition: "mesh",
+        value: entryRelativePath,
+        reason: `Committed symlink '${entryRelativePath}' forms a cycle or escapes materialized source root`,
+      });
+    }
+    const relativeFromRoot = path.relative(canonicalRoot, resolved);
+    const escapesRoot =
+      relativeFromRoot === ".." ||
+      relativeFromRoot.startsWith(`..${path.sep}`) ||
+      relativeFromRoot.startsWith("../") ||
+      path.isAbsolute(relativeFromRoot);
+    if (escapesRoot) {
+      throw new ConfigError({
+        sourceFile: errorContext.sourceFile,
+        configPath: errorContext.configPath,
+        ...(errorContext.stage ? { stage: errorContext.stage } : {}),
+        composition: "mesh",
+        value: entryRelativePath,
+        reason: `Committed symlink '${entryRelativePath}' escapes materialized source root`,
+      });
+    }
+  }
+}
+
+export function assertSafeSubmoduleGitDir(
+  modulesBaseDir: string,
+  submoduleName: string,
+  errorContext: SymlinkErrorContext,
+): string {
+  const segments = submoduleName.split(/[\\/]/);
+  const hasInvalidSegment =
+    submoduleName.trim().length === 0 ||
+    segments.some((segment) => segment === "" || segment === "..");
+  if (hasInvalidSegment) {
+    throw new ConfigError({
+      sourceFile: errorContext.sourceFile,
+      configPath: errorContext.configPath,
+      ...(errorContext.stage ? { stage: errorContext.stage } : {}),
+      composition: "mesh",
+      value: submoduleName,
+      reason: `Unsafe submodule name '${submoduleName}' escapes git modules directory`,
+    });
+  }
+  const candidate = path.join(modulesBaseDir, ...segments);
+  if (!isPathInside(modulesBaseDir, candidate)) {
+    throw new ConfigError({
+      sourceFile: errorContext.sourceFile,
+      configPath: errorContext.configPath,
+      ...(errorContext.stage ? { stage: errorContext.stage } : {}),
+      composition: "mesh",
+      value: submoduleName,
+      reason: `Unsafe submodule name '${submoduleName}' escapes git modules directory`,
+    });
+  }
+  return candidate;
 }
 
 export function computeGitSourceCacheKey(

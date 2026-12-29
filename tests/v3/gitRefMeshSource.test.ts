@@ -7,6 +7,10 @@ import { meshSchema } from "../../src/core/mesh/meshSchema.js";
 import { resolveMeshStage } from "../../src/core/config/resolveMeshStage.js";
 import { generateV3Schemas } from "../../scripts/generate-schemas.js";
 import {
+  assertSafeSubmoduleGitDir,
+  assertSafeSymlinkTarget,
+} from "../../src/core/mesh/gitModulesParser.js";
+import {
   GIT_SOURCES_CACHE_RELATIVE_DIR,
   MATERIALIZED_MARKER_FILENAME,
   materializeGitSource,
@@ -303,6 +307,18 @@ describe("V5.1 gitRef mesh sources — schema and materialization", () => {
     fs.symlinkSync("/etc/passwd", path.join(repoDir, "services/abs-esc/bad-abs-link"));
     const escapingAbsSymlinkSha = commitAll(repoDir, "abs escaping symlink");
 
+    fs.mkdirSync(path.join(repoDir, "services/chain-esc/sub"), { recursive: true });
+    writeServiceFiles(path.join(repoDir, "services/chain-esc"));
+    fs.symlinkSync("..", path.join(repoDir, "services/chain-esc/sub/link1"));
+    fs.symlinkSync("link1/..", path.join(repoDir, "services/chain-esc/sub/link2"));
+    const chainedSymlinkSha = commitAll(repoDir, "chained escaping symlink");
+
+    fs.mkdirSync(path.join(repoDir, "services/loop-esc"), { recursive: true });
+    writeServiceFiles(path.join(repoDir, "services/loop-esc"));
+    fs.symlinkSync("b", path.join(repoDir, "services/loop-esc/a"));
+    fs.symlinkSync("a", path.join(repoDir, "services/loop-esc/b"));
+    const loopSymlinkSha = commitAll(repoDir, "symlink loop");
+
     const baseReq = {
       meshDir: repoDir,
       sourceFile: path.join(repoDir, "mesh.json"),
@@ -325,6 +341,14 @@ describe("V5.1 gitRef mesh sources — schema and materialization", () => {
         }),
       }),
     ).toThrow(/git/i);
+    const enobufsRunner = () => ({
+      status: -1,
+      stdout: Buffer.alloc(0),
+      stderr: "",
+      spawnError: Object.assign(new Error("spawnSync git ENOBUFS"), { code: "ENOBUFS" }),
+    });
+    expect(() => materializeGitSource({ ...baseReq, gitRunner: enobufsRunner })).toThrow(/ENOBUFS/);
+    expect(() => materializeGitSource({ ...baseReq, gitRunner: enobufsRunner })).not.toThrow(/git executable is required/i);
     expect(() => materializeGitSource({ ...baseReq, gitRef: OTHER_SHA })).toThrow(/fetch-depth: 0|unshallow/i);
     expect(() => materializeGitSource({ ...baseReq, sourcePath: "../outside" })).toThrow(ConfigError);
     expect(() => materializeGitSource({ ...baseReq, sourcePath: "./services/nonexistent" })).toThrow(
@@ -337,6 +361,24 @@ describe("V5.1 gitRef mesh sources — schema and materialization", () => {
     expect(() =>
       materializeGitSource({ ...baseReq, sourcePath: "./services/abs-esc", gitRef: escapingAbsSymlinkSha }),
     ).toThrow(/symlink|escapes/i);
+    expect(() =>
+      materializeGitSource({ ...baseReq, sourcePath: "./services/chain-esc", gitRef: chainedSymlinkSha }),
+    ).toThrow(/symlink|escapes/i);
+    expect(() =>
+      materializeGitSource({ ...baseReq, sourcePath: "./services/loop-esc", gitRef: loopSymlinkSha }),
+    ).toThrow(/symlink|cycle|loop|escapes/i);
+    expect(() =>
+      assertSafeSubmoduleGitDir("/repo/.git/modules", "../../evil", {
+        sourceFile: "/repo/mesh.json",
+        configPath: "services.api.gitRef",
+      }),
+    ).toThrow(ConfigError);
+    expect(() =>
+      assertSafeSymlinkTarget("/tmp/tree", "bad-empty", "", {
+        sourceFile: "/repo/mesh.json",
+        configPath: "services.api.source",
+      }),
+    ).toThrow(ConfigError);
 
     const cacheDir = path.join(repoDir, ".builder/git-sources");
     const leftovers = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).filter((name) => name.startsWith(".tmp-")) : [];
@@ -391,6 +433,33 @@ describe("V5.1 gitRef mesh sources — schema and materialization", () => {
         gitRefConfigPath: "services.sub-prev.gitRef",
       }),
     ).toThrow(new RegExp(`services/sub-api.*${subSha}|${subSha}.*services/sub-api`));
+
+    const nestedSubRepo = initGitRepo("git07-nested-sub");
+    fs.writeFileSync(path.join(nestedSubRepo, "lib.txt"), "nested-v1");
+    commitAll(nestedSubRepo, "nested sub v1");
+
+    const nestedParentRepo = initGitRepo("git07-nested-parent");
+    writeServiceFiles(path.join(nestedParentRepo, "services/app"), { name: "app" });
+    runGit(nestedParentRepo, [
+      "-c",
+      "protocol.file.allow=always",
+      "submodule",
+      "add",
+      nestedSubRepo,
+      "services/app/shared",
+    ]);
+    const nestedParentSha = commitAll(nestedParentRepo, "add nested submodule");
+
+    const nestedOk = materializeGitSource({
+      meshDir: nestedParentRepo,
+      sourceFile: path.join(nestedParentRepo, "mesh.json"),
+      alias: "app-prev",
+      sourcePath: "./services/app",
+      gitRef: nestedParentSha,
+      sourceConfigPath: "services.app-prev.source",
+      gitRefConfigPath: "services.app-prev.gitRef",
+    });
+    expect(fs.readFileSync(path.join(nestedOk.treeDir, "shared/lib.txt"), "utf8")).toBe("nested-v1");
   });
 
   it("[GIT08] resolveMeshSourceLocation returns working-tree paths without gitRef and isolated tree/state dirs with gitRef", () => {
@@ -487,14 +556,67 @@ describe("V5.1 gitRef mesh sources — pipeline, export, and prune", () => {
 
   it("[GIT10] checkMesh validates gitRef snapshots (variants, dormant modules, env/ARG collisions, Dockerfile contract) and attributes snapshot errors with alias and gitRef", () => {
     const validMeshDir = initGitRepo("git10-valid");
-    writeServiceFiles(path.join(validMeshDir, "services/api"), { marker: "v1" });
+    const variantSvcDir = path.join(validMeshDir, "services/api");
+    fs.mkdirSync(path.join(variantSvcDir, "e2e"), { recursive: true });
+    fs.writeFileSync(
+      path.join(variantSvcDir, "build.json"),
+      JSON.stringify(
+        {
+          name: "api",
+          services: {
+            main: { endpoints: { http: { port: 3100, primary: true, scheme: "http" } } },
+            tester: { compose: "e2e/compose.yml", service: "runner" },
+            job: { compose: "job.yml", service: "job" },
+          },
+          variants: {
+            web: { services: { main: { buildArgs: { APP_VER: "web-v1" } } } },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    fs.writeFileSync(path.join(variantSvcDir, "Dockerfile"), basicDockerfile(["APP_VER"]));
+    fs.writeFileSync(
+      path.join(variantSvcDir, "job.yml"),
+      'services:\n  job:\n    image: node:22-alpine\n    command: ["node", "-e", "process.exit(0)"]\n',
+    );
+    fs.writeFileSync(
+      path.join(variantSvcDir, "e2e/compose.yml"),
+      'services:\n  runner:\n    image: node:22-alpine\n    command: ["node", "-e", "process.exit(0)"]\n',
+    );
     writeMeshTester(validMeshDir);
-    const validSha = commitAll(validMeshDir, "valid v1");
+    const validSha = commitAll(validMeshDir, "variant + dormant v1");
     fs.writeFileSync(
       path.join(validMeshDir, "mesh.json"),
       JSON.stringify(
         {
           name: "check-ok",
+          services: {
+            tester: { compose: "./e2e.yml", service: "runner" },
+            "api-prev": { source: "./services/api", gitRef: validSha, variant: "web" },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    const contractDirs: string[] = [];
+    expect(() =>
+      checkMesh(validMeshDir, {
+        dockerfileContract: (_build, projectDir) => {
+          contractDirs.push(projectDir);
+        },
+      }),
+    ).not.toThrow();
+    expect(contractDirs.some((dir) => dir.includes(".builder/git-sources/"))).toBe(true);
+
+    // Missing variant on gitRef source names alias and gitRef:
+    fs.writeFileSync(
+      path.join(validMeshDir, "mesh.json"),
+      JSON.stringify(
+        {
+          name: "check-missing-variant",
           services: {
             tester: { compose: "./e2e.yml", service: "runner" },
             "api-prev": { source: "./services/api", gitRef: validSha },
@@ -504,7 +626,31 @@ describe("V5.1 gitRef mesh sources — pipeline, export, and prune", () => {
         2,
       ),
     );
-    expect(() => checkMesh(validMeshDir, { dockerfileContract: () => {} })).not.toThrow();
+    expect(() => checkMesh(validMeshDir, { dockerfileContract: () => {} })).toThrow(
+      new RegExp(`api-prev.*${validSha}|${validSha}.*api-prev`),
+    );
+
+    // Runtime env colliding with Dockerfile ARG APP_VER fails checkMesh with materialized sourceFile:
+    fs.writeFileSync(
+      path.join(validMeshDir, "mesh.json"),
+      JSON.stringify(
+        {
+          name: "check-collision",
+          services: {
+            tester: { compose: "./e2e.yml", service: "runner" },
+            "api-prev": {
+              source: "./services/api",
+              gitRef: validSha,
+              variant: "web",
+              extends: { main: { env: { APP_VER: "runtime-collision" } } },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    expect(() => checkMesh(validMeshDir, { dockerfileContract: () => {} })).toThrow(/APP_VER/);
 
     const brokenMeshDir = initGitRepo("git10-broken");
     const brokenSvcDir = path.join(brokenMeshDir, "services/api");
