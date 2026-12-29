@@ -1,10 +1,10 @@
-# Session memory: Builder 5.1.0 (as of 2026-12-30)
+# Session memory: Builder 5.1.1 (as of 2026-12-30)
 
 Repo: `/home/erwin/Documents/solid-stack-digital/test/ssd-ecosystem/builder` (`@solid-stack/builder`, a strict, technology-agnostic CLI compiling `build.json` / `mesh.json` to Docker Compose). Not graphified.
 
 ## Current state
 
-- Active branch `feat/githashsource` at `9269579` (synced with `origin/feat/githashsource`), version **5.1.0** in `package.json`. Branch `main` is at `bd8e929` (has `00_PLAN.md`; `01_FIX_PLAN.md` + `02_FIX_PLAN.md` are on `feat/githashsource` ready to merge). Latest git tag: `v4.0.0` (`v4.1.0`, `v5.0.0`, `v5.1.0` not tagged/pushed yet).
+- Active branch `feat/githashsource` at `9269579` (plus uncommitted `5.1.1` bump + `docs/migration/v5.0-to-v5.1.md`), version **5.1.1** in `package.json` (`5.1.0` already published on npm). Branch `main` is at `bd8e929` (has `00_PLAN.md`; `01_FIX_PLAN.md` + `02_FIX_PLAN.md` are on `feat/githashsource` ready to merge). Latest git tag: `v4.0.0`.
 - Verified on `feat/githashsource` (`9269579`):
   - `pnpm typecheck`, `pnpm check:no-console`, `pnpm check:v3-no-legacy`: PASS; fresh `dist/bin.js` (`5.1.0`).
   - `pnpm test:v3:fast`: **574/574** fast tests passed across 43 files (`458` fast families + `20` Docker = **478** catalog IDs, **61/61** invariants).
@@ -28,7 +28,7 @@ Repo: `/home/erwin/Documents/solid-stack-digital/test/ssd-ecosystem/builder` (`@
 
 - **5.1.0 (Git-pinned mesh sources `gitRef` — additive minor):**
   - Origin: imported `feature-requests/0005-git-ref-mesh-source.md` from `../yipsy-io/docs/feature-requests/solid-stack-builder-git-ref-mesh-source.md` (`7a74f01`).
-  - Spec: `.docs/specs_v3/feature_spec_v5.1.0.md`.
+  - Spec: `.docs/specs_v3/feature_spec_v5.1.0.md`. Migration: `docs/migration/v5.0-to-v5.1.md`.
   - Plans (all executed via worktrees):
     - `.docs/execution_docs/11-implement_v5.1/00_PLAN.md` (`bd8e929` on `main`) — `gitRef` schema/immutability, direct git-object materializer, mesh pipeline/export/prune integration, Docker tests, docs, `5.1.0` bump.
     - `.docs/execution_docs/11-implement_v5.1/01_FIX_PLAN.md` (`1bedc6a` on `feat/githashsource`) — chained symlink & `.gitmodules` containment guards, `ENOENT`-only missing-git error, `--` pathspec, single-pass `ls-tree`, 200-OID chunked `cat-file --batch`, `gitRef` in variant errors, single-pass `checkMeshServices`, read-only `mesh down test` + orphan recovery, per-stage `pruneGitSourceCache`, strict `DockerPruneSpawner`, `[MSH05]` + `CHANGELOG.md` alignment, strengthened `[GIT06]`/`[GIT07]`/`[GIT10]`/`[GIT11]`/`[GIT13]`.

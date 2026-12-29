@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`@solid-stack/builder` (V5.1.0) is a TypeScript ESM CLI (`builder` / `solid-builder`) that compiles a service's `build.json` or a system's `mesh.json` into Docker Compose, drives the `dev` / `prod` / `test` workflows (plus `service run`), and exports deployable Dockerfiles. Mesh sources may optionally pin an immutable 40-char commit SHA via `gitRef`, materialized offline into `.builder/git-sources/<sha12>-<hash12>/tree/` with isolated sibling `state/`. Node ≥ 20, pnpm 11. Runtime commands need Docker Engine + Compose.
+`@solid-stack/builder` (V5.1.1) is a TypeScript ESM CLI (`builder` / `solid-builder`) that compiles a service's `build.json` or a system's `mesh.json` into Docker Compose, drives the `dev` / `prod` / `test` workflows (plus `service run`), and exports deployable Dockerfiles. Mesh sources may optionally pin an immutable 40-char commit SHA via `gitRef`, materialized offline into `.builder/git-sources/<sha12>-<hash12>/tree/` with isolated sibling `state/`. Node ≥ 20, pnpm 11. Runtime commands need Docker Engine + Compose.
 
 ## Commands
 

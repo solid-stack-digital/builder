@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.1.1 (source tree; publication not implied)
+
+### Added
+
+- Complete 5.0 → 5.1 migration guide (`docs/migration/v5.0-to-v5.1.md`), registered in `docsManifest` and linked from `README.md` and `docs/README.md`.
+
 ## 5.1.0 (source tree; publication not implied)
 
 ### Added
