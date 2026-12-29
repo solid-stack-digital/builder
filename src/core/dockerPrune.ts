@@ -16,6 +16,19 @@ export type PruneResourceKind =
   | "image"
   | "build-cache";
 
+export interface DockerPruneSpawnResult {
+  readonly status: number | null;
+  readonly stdout?: string | Buffer | null;
+  readonly stderr?: string | Buffer | null;
+  readonly error?: Error;
+}
+
+export type DockerPruneSpawner = (
+  command: string,
+  args: readonly string[],
+  options?: { readonly stdio?: "inherit" | "pipe"; readonly encoding?: BufferEncoding },
+) => DockerPruneSpawnResult;
+
 export interface PruneOptions {
   readonly volumes?: boolean;
   readonly images?: boolean;
@@ -124,7 +137,7 @@ export function buildPruneCommands(
 /** Execute (or dry-run) Builder-scoped Docker resource pruning. */
 export async function pruneBuilderResources(
   options: PruneOptions = {},
-  spawn: typeof spawnSync = spawnSync,
+  spawn: DockerPruneSpawner = spawnSync,
 ): Promise<number> {
   const commands = buildPruneCommands(options);
   const out = currentOutput();

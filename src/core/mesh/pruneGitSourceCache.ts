@@ -28,9 +28,15 @@ function collectRunStateFiles(builderDir: string): readonly string[] {
 function collectReferencedKeysFromMesh(meshDir: string, referencedKeys: Set<string>): void {
   const meshFile = path.join(meshDir, "mesh.json");
   if (!fs.existsSync(meshFile)) return;
+  let mesh;
   try {
-    const mesh = getMeshJson(meshDir);
-    for (const stage of MESH_CONFIG_STAGES) {
+    mesh = getMeshJson(meshDir);
+  } catch {
+    // Ignore malformed mesh.json during prune planning; active run states still protect snapshots.
+    return;
+  }
+  for (const stage of MESH_CONFIG_STAGES) {
+    try {
       const resolved = resolveMeshStage(mesh, stage, meshFile);
       for (const entry of Object.values(resolved.services)) {
         if (entry.gitRef === undefined) continue;
@@ -45,9 +51,9 @@ function collectReferencedKeysFromMesh(meshDir: string, referencedKeys: Set<stri
           referencedKeys.add(cacheKey);
         }
       }
+    } catch {
+      // Isolate per-stage errors so valid stages still protect their snapshots.
     }
-  } catch {
-    // Ignore malformed mesh.json during prune planning; active run states still protect snapshots.
   }
 }
 

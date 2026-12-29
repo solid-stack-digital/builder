@@ -1,10 +1,10 @@
 import path from "node:path";
 import { resolveProjectDir } from "../../../utils/paths.js";
 import { checkDockerfileContract } from "../../checkers/checkDockerfileContract.js";
+import { compileGraphComposition } from "../../composition/compileGraphComposition.js";
 import { validateDormantMeshModules } from "../../composition/validateDormantModules.js";
 import { resolveMeshStage } from "../../config/resolveMeshStage.js";
 import { getBuildJson } from "../../../utils/getBuildJson.js";
-import { compileMeshComposition } from "../compileMeshComposition.js";
 import { loadMeshSources } from "../loadMeshSources.js";
 import { applyMeshExtends } from "../applyMeshExtends.js";
 import { MESH_CONFIG_STAGES, type MeshConfig } from "../types.js";
@@ -20,8 +20,16 @@ export function checkMeshServices(mesh:MeshConfig,meshDir:string,policy:typeof c
         checked.add(build.projectDir);
       }
     }
-    compileMeshComposition(stage,root,{validationMode:true});
     applyMeshExtends(resolvedMesh,loaded,stage);
+    compileGraphComposition({
+      stage,
+      composition:"mesh",
+      projectDir:root,
+      name:resolvedMesh.name,
+      instances:loaded,
+      mesh:resolvedMesh,
+      validationMode:true,
+    });
     validateDormantMeshModules(resolvedMesh,loaded,stage);
   }
 }
