@@ -12,6 +12,7 @@ export interface PruneCliOptions {
   readonly lifecycle?: string;
   readonly buildCache?: boolean;
   readonly dryRun?: boolean;
+  readonly projectDir?: string;
 }
 
 export async function handlePrune(
@@ -27,6 +28,7 @@ export async function handlePrune(
       : {}),
     buildCache: Boolean(options.buildCache),
     dryRun: Boolean(options.dryRun),
+    ...(options.projectDir !== undefined ? { projectDir: options.projectDir } : {}),
   };
   return pruneBuilderResources(parsed, spawn);
 }

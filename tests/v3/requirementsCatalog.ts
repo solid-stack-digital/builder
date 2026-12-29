@@ -218,6 +218,11 @@ export function buildV3Catalog():V3Case[]{
     ["GIT06","materializeGitSource rejects non-git dir, missing git binary, missing commit with shallow-clone hint, path escapes, missing build.json, and escaping symlinks","Throws ConfigError and cleans up sibling .tmp-* directories"],
     ["GIT07","materializeGitSource extracts initialized 160000 submodules (including renamed .gitmodules name) and rejects uninitialized or missing submodule commits","Resolves <gitCommonDir>/modules/<name> or fails fast with ConfigError"],
     ["GIT08","resolveMeshSourceLocation returns working-tree paths without gitRef and isolated tree/state dirs with gitRef","Separates immutable tree/ from mutable state/"],
+    ["GIT09","dual-mounted mesh (working tree + gitRef) compiles cleanly in prod and e2e with distinct contexts and referencedGitSourceKeys","Returns distinct build contexts and sorted cache keys"],
+    ["GIT10","checkMesh validates gitRef snapshots and attributes snapshot errors with alias and gitRef","Validates snapshot contracts and preserves materialized sourceFile"],
+    ["GIT11","runMeshServiceTests deduplicates by (source, gitRef, variant), isolates Phase 1 project names with -git-<sha7> and state in sibling state/, and handleMeshDown cleans both","No .builder/ state written inside tree/"],
+    ["GIT12","exportDockerfile and CLI mesh export dockerfile --json emit materialized tree context and gitRef while keeping service export unchanged","mesh export emits gitRef string|null; service export omits gitRef"],
+    ["GIT13","pruneGitSourceCache and handlePrune clean stale snapshots, protect active mesh/run-state snapshots, respect --dry-run, skip on --lifecycle, and no-op outside a mesh","Deletes only unreferenced cache entries"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5.1 gitRef mesh source schema and materialization",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");

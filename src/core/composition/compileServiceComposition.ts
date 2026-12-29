@@ -11,6 +11,8 @@ export interface CompileServiceCompositionOptions {
   readonly full?: boolean | undefined;
   readonly variant?: string | undefined;
   readonly rootService?: string | undefined;
+  readonly stateDir?: string | undefined;
+  readonly gitRef?: string | undefined;
   readonly silenceWarnings?: boolean | undefined;
   readonly validationMode?: boolean | undefined;
   readonly interpolate?: ComposeInterpolator | undefined;
@@ -22,6 +24,8 @@ export function compileServiceComposition(stage:Environment,projectDir:string,op
     stage,
     composition:"service",
     projectDir:root,
+    ...(options.stateDir!==undefined?{stateDir:resolveProjectDir(options.stateDir)}:{}),
+    ...(options.gitRef!==undefined?{gitRef:options.gitRef}:{}),
     name:build.name,
     instances:new Map([["",build]]),
     full:Boolean(options.full),

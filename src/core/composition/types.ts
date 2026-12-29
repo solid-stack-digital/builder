@@ -31,5 +31,6 @@ export interface CompiledComposition {
   testerServiceName?: string;
   allocations: Map<string,number>;
   deferredHealthChecks: DeferredHealthCheck[];
+  readonly referencedGitSourceKeys?: readonly string[];
 }
 export type CompiledServiceComposition = CompiledComposition;

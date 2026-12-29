@@ -20,6 +20,7 @@ export interface RunState {
   ownedArtifactPaths?: string[];
   allocatedEndpointKeys?: string[];
   anonymousVolumeServices?: string[];
+  referencedGitSourceKeys?: string[];
 }
 
 function stateFileName(variant?: string): string {
@@ -93,7 +94,8 @@ export function clearRunState(projectDir: string, variant?: string): void {
 export function projectNamesForServiceStage(
   projectDir: string,
   stage: string,
-  variant?: string
+  variant?: string,
+  gitRef?: string
 ): string[] {
   const absDir = resolveProjectDir(projectDir);
   let rawName: string;
@@ -104,7 +106,10 @@ export function projectNamesForServiceStage(
     rawName = path.basename(absDir);
   }
 
-  const options = variant ? { variant } : {};
+  const options = {
+    ...(variant ? { variant } : {}),
+    ...(gitRef ? { gitRef } : {}),
+  };
   const s = stage.toLowerCase();
   if (s === "dev") {
     return [deriveProjectName(rawName, "dev", undefined, options)];

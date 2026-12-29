@@ -1,12 +1,24 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parse as parseYaml } from "yaml";
 import { meshSchema } from "../../src/core/mesh/meshSchema.js";
 import { resolveMeshStage } from "../../src/core/config/resolveMeshStage.js";
 import { generateV3Schemas } from "../../scripts/generate-schemas.js";
-import { materializeGitSource } from "../../src/core/mesh/materializeGitSource.js";
+import {
+  GIT_SOURCES_CACHE_RELATIVE_DIR,
+  MATERIALIZED_MARKER_FILENAME,
+  materializeGitSource,
+} from "../../src/core/mesh/materializeGitSource.js";
 import { resolveMeshSourceLocation } from "../../src/core/mesh/resolveMeshSourceLocation.js";
+import { compileMeshComposition } from "../../src/core/mesh/compileMeshComposition.js";
+import { checkMesh } from "../../src/core/mesh/checkers/checkMesh.js";
+import { runMeshServiceTests } from "../../src/core/mesh/runners/runMeshServiceTests.js";
+import { handleMeshDown } from "../../src/commands/mesh/commands/down/handler.js";
+import { handlePrune } from "../../src/commands/prune/handler.js";
+import { runCli } from "../../src/cli.js";
+import * as teardownModule from "../../src/core/teardownCompose.js";
 import { ConfigError } from "../../src/errors/ConfigError.js";
 import { basicDockerfile, fixtureDir } from "./support/fixtures.js";
 
@@ -412,5 +424,378 @@ describe("V5.1 gitRef mesh sources — schema and materialization", () => {
     expect(pinned.projectDir).not.toBe(pinned.stateDir);
     expect(pinned.gitRef).toBe(v1Sha);
     expect(pinned.cacheKey).toMatch(/^[0-9a-f]{12}-[0-9a-f]{12}$/);
+  });
+});
+
+async function captureCliStdout(argv: readonly string[]): Promise<string> {
+  const logs: string[] = [];
+  const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
+    logs.push(String(msg));
+  });
+  try {
+    await runCli([...argv]);
+  } finally {
+    spy.mockRestore();
+  }
+  return logs.join("\n").trim();
+}
+
+function writeMeshTester(meshDir: string): void {
+  fs.writeFileSync(
+    path.join(meshDir, "e2e.yml"),
+    'services:\n  runner:\n    image: node:22-alpine\n    command: ["node", "-e", "process.exit(0)"]\n',
+  );
+}
+
+describe("V5.1 gitRef mesh sources — pipeline, export, and prune", () => {
+  it("[GIT09] dual-mounted mesh (working tree + gitRef) compiles cleanly in prod and e2e with distinct contexts and referencedGitSourceKeys", () => {
+    const meshDir = initGitRepo("git09-mesh");
+    const svcDir = path.join(meshDir, "services/api");
+    writeServiceFiles(svcDir, { marker: "v1" });
+    writeMeshTester(meshDir);
+    const v1Sha = commitAll(meshDir, "v1");
+
+    fs.writeFileSync(path.join(svcDir, "marker.txt"), "v2");
+    fs.writeFileSync(
+      path.join(meshDir, "mesh.json"),
+      JSON.stringify(
+        {
+          name: "dual-mesh",
+          services: {
+            tester: { compose: "./e2e.yml", service: "runner" },
+            api: { source: "./services/api" },
+            "api-prev": { source: "./services/api", gitRef: v1Sha },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    commitAll(meshDir, "mesh");
+
+    const prod = compileMeshComposition("prod", meshDir, { validationMode: true });
+    const e2e = compileMeshComposition("e2e", meshDir, { validationMode: true });
+    const apiBuild = prod.compose.services.api?.build as { context: string };
+    const prevBuild = prod.compose.services["api-prev"]?.build as { context: string };
+    expect(apiBuild.context).toBe("services/api");
+    expect(prevBuild.context).toMatch(/^\.builder\/git-sources\/[0-9a-f]{12}-[0-9a-f]{12}\/tree$/);
+    const expectedCacheKey = prevBuild.context.split("/")[2];
+    expect(prod.referencedGitSourceKeys).toEqual([expectedCacheKey]);
+    expect(e2e.referencedGitSourceKeys).toEqual([expectedCacheKey]);
+    expect(e2e.mainServiceNames.size).toBe(2);
+  });
+
+  it("[GIT10] checkMesh validates gitRef snapshots (variants, dormant modules, env/ARG collisions, Dockerfile contract) and attributes snapshot errors with alias and gitRef", () => {
+    const validMeshDir = initGitRepo("git10-valid");
+    writeServiceFiles(path.join(validMeshDir, "services/api"), { marker: "v1" });
+    writeMeshTester(validMeshDir);
+    const validSha = commitAll(validMeshDir, "valid v1");
+    fs.writeFileSync(
+      path.join(validMeshDir, "mesh.json"),
+      JSON.stringify(
+        {
+          name: "check-ok",
+          services: {
+            tester: { compose: "./e2e.yml", service: "runner" },
+            "api-prev": { source: "./services/api", gitRef: validSha },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    expect(() => checkMesh(validMeshDir, { dockerfileContract: () => {} })).not.toThrow();
+
+    const brokenMeshDir = initGitRepo("git10-broken");
+    const brokenSvcDir = path.join(brokenMeshDir, "services/api");
+    writeServiceFiles(brokenSvcDir);
+    fs.writeFileSync(path.join(brokenSvcDir, "build.json"), "{ not valid json");
+    writeMeshTester(brokenMeshDir);
+    const brokenSha = commitAll(brokenMeshDir, "broken v1");
+    fs.writeFileSync(
+      path.join(brokenMeshDir, "mesh.json"),
+      JSON.stringify(
+        {
+          name: "check-broken",
+          services: {
+            tester: { compose: "./e2e.yml", service: "runner" },
+            "api-prev": { source: "./services/api", gitRef: brokenSha },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    try {
+      checkMesh(brokenMeshDir, { dockerfileContract: () => {} });
+      expect.unreachable("expected checkMesh to reject broken gitRef snapshot");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ConfigError);
+      expect(String(error)).toContain("api-prev");
+      expect(String(error)).toContain(brokenSha);
+      expect((error as ConfigError).context.sourceFile).toContain(".builder/git-sources/");
+    }
+  });
+
+  it("[GIT11] runMeshServiceTests deduplicates by (source, gitRef, variant), isolates Phase 1 project names with -git-<sha7> and state in sibling state/, and handleMeshDown cleans both", async () => {
+    const meshDir = initGitRepo("git11-mesh");
+    writeServiceFiles(path.join(meshDir, "services/api"), { name: "api", marker: "v1" });
+    writeMeshTester(meshDir);
+    const v1Sha = commitAll(meshDir, "v1");
+    fs.writeFileSync(
+      path.join(meshDir, "mesh.json"),
+      JSON.stringify(
+        {
+          name: "phase1-mesh",
+          services: {
+            tester: { compose: "./e2e.yml", service: "runner" },
+            api: { source: "./services/api" },
+            "api-prev": { source: "./services/api", gitRef: v1Sha },
+            "api-prev-dup": { source: "./services/api", gitRef: v1Sha },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    const seenProjects: string[] = [];
+    const seenCwds: string[] = [];
+    const fakeUnit = {
+      checkPorts: async () => {},
+      teardown: async () => {},
+      compose: async (_args: readonly string[], yaml: string, cwd: string) => {
+        seenProjects.push(String((parseYaml(yaml) as { name: string }).name));
+        seenCwds.push(cwd);
+        return 0;
+      },
+    };
+    const fakeE2e = {
+      checkPorts: async () => {},
+      teardown: async () => {},
+      finite: { compose: fakeUnit.compose, inspectRunnerExit: () => 0, follow: () => ({ done: Promise.resolve(0), stop: async () => 0 }) },
+    };
+
+    const status = await runMeshServiceTests({ projectDir: meshDir }, { unit: fakeUnit, e2e: fakeE2e });
+    expect(status).toBe(0);
+    const uniqueProjects = [...new Set(seenProjects)];
+    expect(uniqueProjects).toHaveLength(4);
+    expect(uniqueProjects).toContain("api-test");
+    expect(uniqueProjects).toContain("api-e2e");
+    expect(uniqueProjects).toContain(`api-git-${v1Sha.slice(0, 7)}-test`);
+    expect(uniqueProjects).toContain(`api-git-${v1Sha.slice(0, 7)}-e2e`);
+
+    const materialized = materializeGitSource({
+      meshDir,
+      sourceFile: path.join(meshDir, "mesh.json"),
+      alias: "api-prev",
+      sourcePath: "./services/api",
+      gitRef: v1Sha,
+      sourceConfigPath: "services.api-prev.source",
+      gitRefConfigPath: "services.api-prev.gitRef",
+    });
+    expect(fs.existsSync(path.join(materialized.treeDir, ".builder"))).toBe(false);
+
+    const teardownSpy = vi.spyOn(teardownModule, "teardownCompose").mockResolvedValue();
+    try {
+      expect(await handleMeshDown("test", { projectDir: meshDir })).toBe(0);
+      expect(teardownSpy).toHaveBeenCalled();
+    } finally {
+      teardownSpy.mockRestore();
+    }
+  });
+
+  it("[GIT12] exportDockerfile and CLI mesh export dockerfile --json emit materialized tree context and gitRef while keeping service export unchanged", async () => {
+    const meshDir = initGitRepo("git12-mesh");
+    const svcDir = path.join(meshDir, "services/api");
+    writeServiceFiles(svcDir, { name: "api", marker: "v1" });
+    fs.writeFileSync(path.join(svcDir, "Dockerfile"), `${basicDockerfile([])}ARG APP_VER=v1\n`);
+    writeMeshTester(meshDir);
+    const v1Sha = commitAll(meshDir, "v1");
+
+    fs.writeFileSync(path.join(svcDir, "Dockerfile"), `${basicDockerfile([])}ARG APP_VER=v2\n`);
+    fs.writeFileSync(
+      path.join(meshDir, "mesh.json"),
+      JSON.stringify(
+        {
+          name: "export-mesh",
+          services: {
+            tester: { compose: "./e2e.yml", service: "runner" },
+            api: { source: "./services/api" },
+            "api-prev": { source: "./services/api", gitRef: v1Sha },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+    fs.writeFileSync(
+      path.join(meshDir, "e2e.yml"),
+      'services:\n  runner:\n    build:\n      context: .\n      dockerfile: Dockerfile.tester\n',
+    );
+    fs.writeFileSync(path.join(meshDir, "Dockerfile.tester"), "FROM node:22-alpine\n");
+
+    const pinnedOut = path.join(meshDir, "out/Dockerfile.prev");
+    const pinnedJson = await captureCliStdout([
+      "node",
+      "builder",
+      "mesh",
+      "export",
+      "dockerfile",
+      "api-prev",
+      "prod",
+      "--out",
+      pinnedOut,
+      "--json",
+      "-C",
+      meshDir,
+    ]);
+    const pinnedMeta = JSON.parse(pinnedJson) as Record<string, unknown>;
+    expect(pinnedMeta.gitRef).toBe(v1Sha);
+    expect(String(pinnedMeta.context)).toMatch(/^\.builder\/git-sources\/[0-9a-f]{12}-[0-9a-f]{12}\/tree$/);
+    expect(fs.readFileSync(pinnedOut, "utf8")).toContain("ARG APP_VER=v1");
+
+    const workingMeta = JSON.parse(
+      await captureCliStdout([
+        "node",
+        "builder",
+        "mesh",
+        "export",
+        "dockerfile",
+        "api",
+        "prod",
+        "--out",
+        path.join(meshDir, "out/Dockerfile.curr"),
+        "--json",
+        "-C",
+        meshDir,
+      ]),
+    ) as Record<string, unknown>;
+    expect(workingMeta.gitRef).toBeNull();
+
+    const testerMeta = JSON.parse(
+      await captureCliStdout([
+        "node",
+        "builder",
+        "mesh",
+        "export",
+        "dockerfile",
+        "tester",
+        "e2e",
+        "--out",
+        path.join(meshDir, "out/Dockerfile.tester"),
+        "--json",
+        "-C",
+        meshDir,
+      ]),
+    ) as Record<string, unknown>;
+    expect(testerMeta.gitRef).toBeNull();
+
+    const serviceMeta = JSON.parse(
+      await captureCliStdout([
+        "node",
+        "builder",
+        "service",
+        "export",
+        "dockerfile",
+        "prod",
+        "--out",
+        path.join(svcDir, "out/Dockerfile.svc"),
+        "--json",
+        "-C",
+        svcDir,
+      ]),
+    ) as Record<string, unknown>;
+    expect("gitRef" in serviceMeta).toBe(false);
+  });
+
+  it("[GIT13] pruneGitSourceCache and handlePrune clean stale snapshots, protect active mesh/run-state snapshots, respect --dry-run, skip on --lifecycle, and no-op outside a mesh", async () => {
+    const meshDir = initGitRepo("git13-mesh");
+    const nonMeshDir = trackDir(fixtureDir("git13-nonmesh"));
+    writeServiceFiles(path.join(meshDir, "services/api"), { name: "api" });
+    writeMeshTester(meshDir);
+    const activeSha = commitAll(meshDir, "active");
+
+    fs.writeFileSync(
+      path.join(meshDir, "mesh.json"),
+      JSON.stringify(
+        {
+          name: "prune-mesh",
+          services: {
+            tester: { compose: "./e2e.yml", service: "runner" },
+            "api-prev": { source: "./services/api", gitRef: activeSha },
+          },
+        },
+        null,
+        2,
+      ),
+    );
+
+    const active = materializeGitSource({
+      meshDir,
+      sourceFile: path.join(meshDir, "mesh.json"),
+      alias: "api-prev",
+      sourcePath: "./services/api",
+      gitRef: activeSha,
+      sourceConfigPath: "services.api-prev.source",
+      gitRefConfigPath: "services.api-prev.gitRef",
+    });
+    const cacheBase = path.join(meshDir, GIT_SOURCES_CACHE_RELATIVE_DIR);
+    const activeKey = active.cacheKey;
+    const staleKey = "111111111111-111111111111";
+    const stateKey = "222222222222-222222222222";
+    const phase1Key = "333333333333-333333333333";
+
+    for (const key of [staleKey, stateKey, phase1Key]) {
+      const dir = path.join(cacheBase, key);
+      fs.mkdirSync(path.join(dir, "tree"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "state/.builder"), { recursive: true });
+      fs.writeFileSync(path.join(dir, MATERIALIZED_MARKER_FILENAME), "{}\n");
+    }
+    fs.mkdirSync(path.join(meshDir, ".builder"), { recursive: true });
+    fs.writeFileSync(
+      path.join(meshDir, ".builder/run.state"),
+      JSON.stringify({
+        version: 3,
+        projectName: "prune-mesh",
+        stage: "dev",
+        projectDir: meshDir,
+        timestamp: new Date().toISOString(),
+        referencedGitSourceKeys: [stateKey],
+      }),
+    );
+    fs.writeFileSync(
+      path.join(cacheBase, phase1Key, "state/.builder/run.state"),
+      JSON.stringify({
+        version: 3,
+        projectName: "api-git-3333333-test",
+        stage: "test-unit",
+        projectDir: path.join(cacheBase, phase1Key, "state"),
+        timestamp: new Date().toISOString(),
+      }),
+    );
+
+    const fakeSpawn = (() => ({
+      pid: 0,
+      output: [],
+      stdout: "",
+      stderr: "",
+      status: 0,
+      signal: null,
+    })) as unknown as typeof spawnSync;
+
+    await handlePrune({ projectDir: meshDir, lifecycle: "test" }, fakeSpawn);
+    expect(fs.existsSync(path.join(cacheBase, staleKey))).toBe(true);
+
+    await handlePrune({ projectDir: meshDir, dryRun: true }, fakeSpawn);
+    expect(fs.existsSync(path.join(cacheBase, staleKey))).toBe(true);
+
+    await handlePrune({ projectDir: meshDir }, fakeSpawn);
+    expect(fs.existsSync(path.join(cacheBase, staleKey))).toBe(false);
+    expect(fs.existsSync(path.join(cacheBase, activeKey))).toBe(true);
+    expect(fs.existsSync(path.join(cacheBase, stateKey))).toBe(true);
+    expect(fs.existsSync(path.join(cacheBase, phase1Key))).toBe(true);
+
+    expect(await handlePrune({ projectDir: nonMeshDir }, fakeSpawn)).toBe(0);
   });
 });

@@ -9,5 +9,7 @@ export type RunOptions = {
   full?: boolean | undefined;
   cleanImages?: boolean | undefined;
   variant?: string | undefined;
+  stateDir?: string | undefined;
+  gitRef?: string | undefined;
 };
 

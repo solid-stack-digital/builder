@@ -33,6 +33,7 @@ export interface DeriveProjectOptions {
   readonly hash?: boolean;
   readonly variant?: string;
   readonly runService?: string;
+  readonly gitRef?: string;
 }
 
 /**
@@ -64,6 +65,10 @@ export function deriveProjectName(
 
   if (options.variant) {
     base = `${base}-${normalizeProjectName(options.variant)}`;
+  }
+
+  if (options.gitRef) {
+    base = `${base}-git-${normalizeProjectName(options.gitRef.slice(0, 7))}`;
   }
 
   if (options.runService) {
