@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { removeHostPortAllocations } from "../../../../core/config/hostPorts.js";
 import { resolveInsideProject } from "../../../../core/config/pathSafety.js";
 import { getMeshJson } from "../../../../core/mesh/getMeshJson.js";
 import {
@@ -35,6 +36,7 @@ interface OrphanedGitSourceStateEntry {
   readonly projectName: string;
   readonly variant?: string;
   readonly anonymousVolumeServices?: readonly string[];
+  readonly allocatedEndpointKeys?: readonly string[];
 }
 
 function rootServiceEntriesForCleanup(meshDir: string): readonly RootServiceCleanupEntry[] {
@@ -136,13 +138,24 @@ function discoverOrphanedGitSourceStates(
       const match = /^run(?:\.([^.]+))?\.state$/.exec(file.name);
       if (!match) continue;
       const variant = match[1];
-      const state = readRunState(stateDir, variant);
+      let state;
+      try {
+        state = readRunState(stateDir, variant);
+      } catch (error) {
+        currentOutput().warn(
+          pc.yellow(
+            `⚠️  Skipping unreadable orphaned git source run state ${path.join(builderDir, file.name)}: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+        continue;
+      }
       if (!state?.projectName) continue;
       orphans.push({
         stateDir,
         projectName: state.projectName,
         ...(variant !== undefined ? { variant } : {}),
         ...(state.anonymousVolumeServices ? { anonymousVolumeServices: state.anonymousVolumeServices } : {}),
+        ...(state.allocatedEndpointKeys?.length ? { allocatedEndpointKeys: state.allocatedEndpointKeys } : {}),
       });
     }
   }
@@ -218,6 +231,9 @@ export async function handleMeshDown(
         removeVolumes: true,
         pruneDanglingLifecycle: "test",
       });
+      if (orphan.allocatedEndpointKeys?.length) {
+        removeHostPortAllocations(orphan.stateDir, orphan.allocatedEndpointKeys);
+      }
       clearRunState(orphan.stateDir, orphan.variant);
     }
   }
