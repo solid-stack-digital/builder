@@ -1,5 +1,15 @@
 # Changelog
 
+## 5.1.0 (source tree; publication not implied)
+
+### Added
+
+- Optional immutable `gitRef` (strict 40-character lowercase hexadecimal commit SHA) on `mesh.json` `services.<alias>` entries, immutable across `dev`/`prod`/`e2e` overlays, allowing a mesh to mount a service at a pinned historical commit alongside or instead of its working-tree checkout.
+- Offline direct git-object materialization (`git ls-tree -r -z` + `git cat-file --batch`) into `<meshDir>/.builder/git-sources/<sha12>-<hash12>/tree/` with zero `tar`/network dependency, immunity to `.gitattributes` `export-ignore`, executable bit preservation, pre-write symlink-escape validation, linked git worktree support, and recursive `160000` submodule resolution via `.gitmodules`.
+- Phase 1/2 isolation for `gitRef` sources: immutable `tree/` snapshot paired with isolated sibling `state/` for Phase 1 `run*.state` and `AUTO` port allocations, `-git-<sha7>` Compose project-name disambiguation, and Phase 1 deduplication by `(canonicalSourcePath, gitRef ?? null, variant ?? null)`.
+- `builder mesh export dockerfile --json` now emits `"gitRef": <sha|null>` with `"context"` pointing to `.builder/git-sources/<key>/tree` (`service export dockerfile --json` is unchanged).
+- `builder prune` now supports `-C, --project-dir <dir>` and cleans stale `.builder/git-sources/` snapshots not referenced by `mesh.json` or active run states when `--lifecycle` is omitted (honors `--dry-run`; skipped when `--lifecycle` is set).
+
 ## 5.0.0 (source tree; publication not implied)
 
 ### Breaking
