@@ -6,6 +6,7 @@ import {
   BUILDER_LIFECYCLE_LABEL,
   BUILDER_OWNER_LABEL,
 } from "./composition/compileGraphComposition.js";
+import { pruneGitSourceCache } from "./mesh/pruneGitSourceCache.js";
 import { currentOutput } from "./output/index.js";
 
 export type PruneResourceKind =
@@ -22,6 +23,7 @@ export interface PruneOptions {
   readonly lifecycle?: BuilderLifecycle;
   readonly buildCache?: boolean;
   readonly dryRun?: boolean;
+  readonly projectDir?: string;
 }
 
 export interface PruneCommand {
@@ -154,6 +156,10 @@ export async function pruneBuilderResources(
         `exit code ${result.status}`;
       throw new ScriptError(`Failed to prune Builder ${cmd.kind}s: ${detail}`);
     }
+  }
+
+  if (options.lifecycle === undefined) {
+    pruneGitSourceCache(options.projectDir ?? process.cwd(), { dryRun: Boolean(options.dryRun) });
   }
 
   if (!options.dryRun) {

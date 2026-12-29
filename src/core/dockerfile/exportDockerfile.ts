@@ -36,6 +36,7 @@ export interface ExportResult {
   readonly stage: Environment;
   readonly service: string;
   readonly variant: string | undefined;
+  readonly gitRef?: string;
 }
 
 function hasExportHeader(content: string): boolean {
@@ -210,7 +211,7 @@ function resolveExportBuild(
   request: ExportRequest,
   projectDir: string,
   interpolate: ComposeInterpolator | undefined,
-): { readonly build: ExportableBuild; readonly service: string; readonly variant: string | undefined } {
+): { readonly build: ExportableBuild; readonly service: string; readonly variant: string | undefined; readonly gitRef?: string } {
   let compiled: CompiledComposition;
   switch (request.composition) {
     case "service": {
@@ -311,6 +312,7 @@ function resolveExportBuild(
       }
       const sourceEntry = resolvedMesh.services[request.source];
       const sourceVariant = sourceEntry?.variant;
+      const sourceGitRef = sourceEntry?.gitRef;
       const service = request.service ?? "main";
       const mainBuild = compiled.mainBuilds.get(nodeId(request.source, "main"));
       if (!mainBuild) {
@@ -326,7 +328,7 @@ function resolveExportBuild(
         );
       }
       if (service === "main") {
-        return { build: mainBuild, service, variant: sourceVariant };
+        return { build: mainBuild, service, variant: sourceVariant, ...(sourceGitRef !== undefined ? { gitRef: sourceGitRef } : {}) };
       }
       const materialized = compiled.serviceBuilds.get(nodeId(request.source, service));
       if (materialized) {
@@ -334,6 +336,7 @@ function resolveExportBuild(
           build: materialized,
           service,
           variant: sourceVariant,
+          ...(sourceGitRef !== undefined ? { gitRef: sourceGitRef } : {}),
         };
       }
       if (!sourceEntry) {
@@ -352,6 +355,7 @@ function resolveExportBuild(
         build: resolveDormantOrdinaryBuild(extended, service, request.stage, "mesh", projectDir, effectiveInterpolate),
         service,
         variant: sourceVariant,
+        ...(sourceGitRef !== undefined ? { gitRef: sourceGitRef } : {}),
       };
     }
     default: {
@@ -371,7 +375,7 @@ export function exportDockerfile(
 ): ExportResult {
   const projectDir = resolveProjectDir(options.projectDir);
   const outPath = path.resolve(process.cwd(), options.out);
-  const { build, service, variant } = resolveExportBuild(request, projectDir, options.interpolate);
+  const { build, service, variant, gitRef } = resolveExportBuild(request, projectDir, options.interpolate);
   if (canonicalPath(outPath) === canonicalPath(build.dockerfile)) {
     throw new ScriptError("Cannot export Dockerfile: --out is the source Dockerfile");
   }
@@ -433,5 +437,6 @@ export function exportDockerfile(
     stage: request.stage,
     service,
     variant,
+    ...(gitRef !== undefined ? { gitRef } : {}),
   };
 }

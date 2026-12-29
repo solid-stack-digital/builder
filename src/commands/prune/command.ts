@@ -12,6 +12,7 @@ export const registerPruneCommand = (cmd: Command): void => {
     .option("--lifecycle <lifecycle>", "Restrict prune to a lifecycle (dev, prod, test)")
     .option("--build-cache", "Also prune host-wide BuildKit build cache (affects non-builder builds)")
     .option("--dry-run", "Print scoped prune commands without running Docker")
+    .option("-C, --project-dir <dir>", "Project directory for pruning stale .builder/git-sources/ snapshots")
     .action(async (options: Record<string, unknown> = {}) => {
       const exitCode = await handlePrune({
         volumes: Boolean(options.volumes),
@@ -20,6 +21,7 @@ export const registerPruneCommand = (cmd: Command): void => {
         ...(typeof options.lifecycle === "string" ? { lifecycle: options.lifecycle } : {}),
         buildCache: Boolean(options.buildCache),
         dryRun: Boolean(options.dryRun),
+        ...(typeof options.projectDir === "string" ? { projectDir: options.projectDir } : {}),
       });
       if (exitCode !== 0) {
         throw new CommandExitError(exitCode);

@@ -209,6 +209,23 @@ export function buildV3Catalog():V3Case[]{
     ["EXP26","CLI rejects mesh tester with --service and export dockerfile with --silent","Exit code 2"],
     ["EXP27","Real Docker build of exported dormant ordinary module and mesh tester via --json","JSON parses cleanly and built images emit baked ARGs"],
   ])descriptions.set(id!,{setup:setup!,action:"Verify v5 generalized Dockerfile export",expected:expected!});
+  for(const [id,setup,expected] of [
+    ["GIT01","meshSchema and generated mesh-schema.json enforce 40-char lowercase hex gitRef","Accepts valid SHA and rejects refs, short SHAs, uppercase, and URLs"],
+    ["GIT02","resolveMeshStage enforces gitRef immutability across overlays while allowing stage-added sources","Throws ConfigError on overlay gitRef change/addition"],
+    ["GIT03","materializeGitSource extracts exact committed files, executable bits, reuses cache, and works in linked git worktrees","Writes tree/ and .materialized deterministically across worktrees"],
+    ["GIT04","materializeGitSource ignores .gitattributes export-ignore rules and extracts committed files verbatim","Dockerfile and tests/ files remain present in materialized tree/"],
+    ["GIT05","materializeGitSource resolves historical source path even after directory is deleted at HEAD","Extracts deleted historical directory verbatim"],
+    ["GIT06","materializeGitSource rejects non-git dir, missing git binary, missing commit with shallow-clone hint, path escapes, missing build.json, and escaping symlinks","Throws ConfigError and cleans up sibling .tmp-* directories"],
+    ["GIT07","materializeGitSource extracts initialized 160000 submodules (including renamed .gitmodules name) and rejects uninitialized or missing submodule commits","Resolves <gitCommonDir>/modules/<name> or fails fast with ConfigError"],
+    ["GIT08","resolveMeshSourceLocation returns working-tree paths without gitRef and isolated tree/state dirs with gitRef","Separates immutable tree/ from mutable state/"],
+    ["GIT09","dual-mounted mesh (working tree + gitRef) compiles cleanly in prod and e2e with distinct contexts and referencedGitSourceKeys","Returns distinct build contexts and sorted cache keys"],
+    ["GIT10","checkMesh validates gitRef snapshots and attributes snapshot errors with alias and gitRef","Validates snapshot contracts and preserves materialized sourceFile"],
+    ["GIT11","runMeshServiceTests deduplicates by (source, gitRef, variant), isolates Phase 1 project names with -git-<sha7> and state in sibling state/, and handleMeshDown cleans both","No .builder/ state written inside tree/"],
+    ["GIT12","exportDockerfile and CLI mesh export dockerfile --json emit materialized tree context and gitRef while keeping service export unchanged","mesh export emits gitRef string|null; service export omits gitRef"],
+    ["GIT13","pruneGitSourceCache and handlePrune clean stale snapshots, protect active mesh/run-state snapshots, respect --dry-run, skip on --lifecycle, and no-op outside a mesh","Deletes only unreferenced cache entries"],
+    ["GIT14","dual-version mesh (working tree + gitRef) passes full runMeshTest Phase 1 and Phase 2 with isolated state and zero leaked resources","No leaked Docker resources and immutable tree/"],
+    ["GIT15","built CLI mesh export dockerfile --json builds exact gitRef image from materialized context","Docker build runs from materialized tree/ and outputs v1-baked"],
+  ])descriptions.set(id!,{setup:setup!,action:"Verify v5.1 gitRef mesh source schema and materialization",expected:expected!});
   const sections=new Map<string,Set<string>>(),invariants=new Map<string,Set<number>>();
   const mapping=fs.readFileSync(path.join(planRoot,files[2]!),"utf8");
   for(const line of mapping.split("\n")){
@@ -216,7 +233,7 @@ export function buildV3Catalog():V3Case[]{
     if(cols.length>=4&&cols[1]?.includes("§")){const section=cols[1]!;for(const id of expandIds(cols[2]??"")){const current=sections.get(id)??new Set<string>();current.add(section);sections.set(id,current);}}
     if(cols.length>=6&&/^\d+$/.test(cols[1]??"")){for(const [index,cases] of [[1,2],[3,4]] as const){const number=Number(cols[index]);if(!Number.isInteger(number)||number<1||number>61)continue;for(const id of expandIds(cols[cases]??"")){const current=invariants.get(id)??new Set<number>();current.add(number);invariants.set(id,current);}}}
   }
-  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13","EXP13","EXP16","EXP27","CLN13","CLN14","CLN15","VAR15","DRM15","DRM16"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
+  const dockerCases=new Set(["BAR25","ISO23","ISO24","ISO25","OUT26","MOD13","EXP13","EXP16","EXP27","CLN13","CLN14","CLN15","VAR15","DRM15","DRM16","GIT14","GIT15"]),isDockerCase=(id:string)=>id.startsWith("DOC")||dockerCases.has(id);
   const tests=sourceIndex();
   return [...descriptions].sort(([a],[b])=>a.localeCompare(b)).map(([id,value])=>({id,title:value.setup,specSections:[...sections.get(id)??["verification"]],invariantIds:[...invariants.get(id)??[]].sort((a,b)=>a-b),layer:isDockerCase(id)?"D":/^(RUN|MSH|OPS|CLI)/.test(id)?"W":/^(CFG|MER|GRF|REF|ENV|PUB)/.test(id)?"U":"I",fixture:isDockerCase(id)?"tests/v3/docker":"tests/v3/support/fixtures.ts",setup:value.setup,action:value.action,expected:value.expected,testFile:tests.get(id)??""}));
 }

@@ -22,6 +22,7 @@ export function resolveMeshStage(mesh: MeshConfig, stage: MeshConfigStage, sourc
     const entry = mesh.services[name] as MeshSourceService;
     sources[name] = {
       source: entry.source,
+      ...(entry.gitRef !== undefined ? { gitRef: entry.gitRef, gitRefOrigin: originFor(sourceFile, `services.${name}.gitRef`, "base") } : {}),
       ...(entry.variant !== undefined ? { variant: entry.variant, variantOrigin: originFor(sourceFile, `services.${name}.variant`, "base") } : {}),
       publish: [...(entry.publish ?? [])],
       publishOrigin: originFor(sourceFile, `services.${name}.publish`, "base"),
@@ -59,10 +60,12 @@ export function resolveMeshStage(mesh: MeshConfig, stage: MeshConfigStage, sourc
     const next = patch as MeshSourceOverlay;
     const old = sources[name];
     if (old && next.source !== undefined && next.source !== old.source) throw new ConfigError({ sourceFile, configPath: `${layer}.services.${name}.source`, stage, composition: "mesh", reason: `source is immutable; previous ${old.origin.configPath}.source`, value: next.source });
+    if (old && next.gitRef !== undefined && next.gitRef !== old.gitRef) throw new ConfigError({ sourceFile, configPath: `${layer}.services.${name}.gitRef`, stage, composition: "mesh", reason: `gitRef is immutable; previous ${old.gitRefOrigin?.configPath ?? `${old.origin.configPath}.gitRef`}`, value: next.gitRef });
     if (old && next.variant !== undefined && next.variant !== old.variant) throw new ConfigError({ sourceFile, configPath: `${layer}.services.${name}.variant`, stage, composition: "mesh", reason: `variant is immutable; previous ${old.variantOrigin?.configPath ?? `${old.origin.configPath}.variant`}`, value: next.variant });
     if (!old && (!next.source || !next.source.trim())) throw new ConfigError({ sourceFile, configPath: `${layer}.services.${name}.source`, stage, composition: "mesh", reason: "Stage-introduced source requires source" });
     const entry: EffectiveMeshSource = old ?? {
-      source: next.source!,
+      source: next.source ?? "",
+      ...(next.gitRef !== undefined ? { gitRef: next.gitRef, gitRefOrigin: originFor(sourceFile, `${layer}.services.${name}.gitRef`, layer) } : {}),
       ...(next.variant !== undefined ? { variant: next.variant, variantOrigin: originFor(sourceFile, `${layer}.services.${name}.variant`, layer) } : {}),
       publish: [],
       publishOrigin: originFor(sourceFile, `${layer}.services.${name}.publish`, layer),

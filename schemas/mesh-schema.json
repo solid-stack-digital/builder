@@ -65,6 +65,10 @@
                   "minLength": 1,
                   "pattern": "\\S"
                 },
+                "gitRef": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{40}$"
+                },
                 "variant": {
                   "type": "string",
                   "pattern": "^[a-z][a-z0-9-]*$"
@@ -368,6 +372,10 @@
                       "minLength": 1,
                       "pattern": "\\S"
                     },
+                    "gitRef": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
                     "variant": {
                       "type": "string",
                       "pattern": "^[a-z][a-z0-9-]*$"
@@ -669,6 +677,10 @@
                       "minLength": 1,
                       "pattern": "\\S"
                     },
+                    "gitRef": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
+                    },
                     "variant": {
                       "type": "string",
                       "pattern": "^[a-z][a-z0-9-]*$"
@@ -969,6 +981,10 @@
                       "type": "string",
                       "minLength": 1,
                       "pattern": "\\S"
+                    },
+                    "gitRef": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{40}$"
                     },
                     "variant": {
                       "type": "string",

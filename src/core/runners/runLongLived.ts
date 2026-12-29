@@ -22,7 +22,7 @@ export async function runLongLived(stage:"dev"|"prod",projectDir:string,options:
   await (adapters.checkPorts??checkHostPortCollisions)(extractHostPorts(yaml));
   persistHostPortAllocations(projectDir,compiled.allocations);
   try {
-    writeRunState(projectDir,{projectName:compiled.projectName,stage,configStage:stage,workflow:stage,composition,projectDir,...(variant!==undefined?{variant}:{}),runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:[],allocatedEndpointKeys:[...compiled.allocations.keys()],anonymousVolumeServices:anonymousVolumeServices(compiled.compose.services)},variant);
+    writeRunState(projectDir,{projectName:compiled.projectName,stage,configStage:stage,workflow:stage,composition,projectDir,...(variant!==undefined?{variant}:{}),runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:[],allocatedEndpointKeys:[...compiled.allocations.keys()],anonymousVolumeServices:anonymousVolumeServices(compiled.compose.services),...(compiled.referencedGitSourceKeys?.length?{referencedGitSourceKeys:[...compiled.referencedGitSourceKeys]}:{})},variant);
   } catch (error) {
     removeHostPortAllocations(projectDir,[...compiled.allocations.keys()]);
     throw error;

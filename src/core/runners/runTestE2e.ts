@@ -15,15 +15,16 @@ import { runFiniteTester, type FiniteTesterAdapters } from "./runFiniteTester.js
 import { currentOutput } from "../output/index.js";
 export interface E2eRuntimeAdapters { finite?: FiniteTesterAdapters; teardown?: typeof teardownCompose; checkPorts?: typeof checkHostPortCollisions }
 async function runSingleTestE2e(options:RunOptions,variant:string|undefined,adapters:E2eRuntimeAdapters={}):Promise<number> {
-  const compiled=compileServiceComposition("e2e",options.projectDir,{...(variant!==undefined?{variant}:{}),validationMode:Boolean(options.dryRun)}),yaml=stringify(compiled.compose);
+  const stateDir=options.stateDir??options.projectDir;
+  const compiled=compileServiceComposition("e2e",options.projectDir,{...(variant!==undefined?{variant}:{}),...(options.stateDir!==undefined?{stateDir}:{}),...(options.gitRef!==undefined?{gitRef:options.gitRef}:{}),validationMode:Boolean(options.dryRun)}),yaml=stringify(compiled.compose);
   if(options.debug)currentOutput().log(redactYamlSecrets(yaml));
   if(options.dryRun)return 0;
   await (adapters.checkPorts??checkHostPortCollisions)(extractHostPorts(yaml));
   await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,silent:true});
-  persistHostPortAllocations(options.projectDir,compiled.allocations);
-  writeRunState(options.projectDir,{projectName:compiled.projectName,stage:"test-e2e",configStage:"e2e",workflow:"test",composition:"service",projectDir:options.projectDir,...(variant!==undefined?{variant}:{}),runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:compiled.testerServiceNames,allocatedEndpointKeys:[...compiled.allocations.keys()]},variant);
+  persistHostPortAllocations(stateDir,compiled.allocations);
+  writeRunState(stateDir,{projectName:compiled.projectName,stage:"test-e2e",configStage:"e2e",workflow:"test",composition:"service",projectDir:stateDir,...(variant!==undefined?{variant}:{}),runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:compiled.testerServiceNames,allocatedEndpointKeys:[...compiled.allocations.keys()]},variant);
   const removeImages=options.cleanImages?("local" as const):undefined;
-  return runWithCleanup(()=>runFiniteTester(compiled,options.projectDir,{...adapters.finite,cleanImages:Boolean(options.cleanImages)}),async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"});removeHostPortAllocations(options.projectDir,[...compiled.allocations.keys()]);clearRunState(options.projectDir,variant);});
+  return runWithCleanup(()=>runFiniteTester(compiled,options.projectDir,{...adapters.finite,cleanImages:Boolean(options.cleanImages)}),async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"});removeHostPortAllocations(stateDir,[...compiled.allocations.keys()]);clearRunState(stateDir,variant);});
 }
 export async function runTestE2e(options:RunOptions,adapters:E2eRuntimeAdapters={}):Promise<number> {
   const variants = resolveRequestedVariant(getBuildJson(options.projectDir), options.variant, "all-or-one", {

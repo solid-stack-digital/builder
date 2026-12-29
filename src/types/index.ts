@@ -39,7 +39,7 @@ export interface BuildJson {
   dev?: IsolatableBuildStage; prod?: BuildStage; test?: IsolatableBuildStage; e2e?: BuildStage;
 }
 export interface ServiceUpOptions { projectDir?: string; debug?: boolean; detach?: boolean; dryRun?: boolean; skipChecks?: boolean; silenceWarnings?: boolean; full?: boolean; cleanImages?: boolean; variant?: string }
-export interface ServiceDownOptions { projectDir?: string; volumes?: boolean; debug?: boolean; variant?: string }
+export interface ServiceDownOptions { projectDir?: string; stateDir?: string; gitRef?: string; volumes?: boolean; debug?: boolean; variant?: string }
 export interface ServiceRunOptions {
   readonly projectDir?: string;
   readonly variant?: string;

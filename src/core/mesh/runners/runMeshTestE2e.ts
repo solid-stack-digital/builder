@@ -18,7 +18,7 @@ export async function runMeshTestE2e(options:MeshRunOptions={},adapters:E2eRunti
   await (adapters.checkPorts??checkHostPortCollisions)(extractHostPorts(yaml));
   await (adapters.teardown??teardownCompose)(yaml,root,{removeVolumes:true,silent:true});
   persistHostPortAllocations(root,compiled.allocations);
-  writeRunState(root,{projectName:compiled.projectName,stage:"test-e2e",configStage:"e2e",workflow:"test",composition:"mesh",projectDir:root,runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:compiled.testerServiceNames,allocatedEndpointKeys:[...compiled.allocations.keys()]});
+  writeRunState(root,{projectName:compiled.projectName,stage:"test-e2e",configStage:"e2e",workflow:"test",composition:"mesh",projectDir:root,runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:compiled.testerServiceNames,allocatedEndpointKeys:[...compiled.allocations.keys()],...(compiled.referencedGitSourceKeys?.length?{referencedGitSourceKeys:[...compiled.referencedGitSourceKeys]}:{})});
   const removeImages=options.cleanImages?("local" as const):undefined;
   return runWithCleanup(()=>runFiniteTester(compiled,root,{...adapters.finite,cleanImages:Boolean(options.cleanImages)}),async()=>{await (adapters.teardown??teardownCompose)(yaml,root,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"});removeHostPortAllocations(root,[...compiled.allocations.keys()]);clearRunState(root);});
 }

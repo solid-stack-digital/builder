@@ -1,6 +1,6 @@
 import path from "node:path";
 import { getMeshJson } from "../../../../core/mesh/getMeshJson.js";
-import { resolveInsideProject } from "../../../../core/config/pathSafety.js";
+import { resolveMeshSourceLocation } from "../../../../core/mesh/resolveMeshSourceLocation.js";
 import { MESH_COMMAND_STAGES } from "../../../../core/mesh/types.js";
 import { handleServiceDown } from "../../../service/commands/down/handler.js";
 import pc from "picocolors";
@@ -18,22 +18,32 @@ import {
 } from "../../../../utils/runState.js";
 import { currentOutput } from "../../../../core/output/index.js";
 
-function rootServiceEntriesForCleanup(meshDir: string): Array<{ readonly dir: string; readonly variant?: string }> {
+function rootServiceEntriesForCleanup(meshDir: string): Array<{ readonly dir: string; readonly stateDir?: string; readonly gitRef?: string; readonly variant?: string }> {
   try {
     const mesh = getMeshJson(meshDir);
     const seen = new Set<string>();
-    const result: Array<{ readonly dir: string; readonly variant?: string }> = [];
+    const result: Array<{ readonly dir: string; readonly stateDir?: string; readonly gitRef?: string; readonly variant?: string }> = [];
     for (const [name, service] of Object.entries(mesh.services).sort(([a], [b]) => a.localeCompare(b))) {
       if (name === "tester") continue;
-      const entry = service as { source: string; variant?: string };
-      const dir = resolveInsideProject(meshDir, entry.source, {
+      const entry = service as { source: string; gitRef?: string; variant?: string };
+      const location = resolveMeshSourceLocation({
+        meshDir,
         sourceFile: path.join(meshDir, "mesh.json"),
-        configPath: `services.${name}.source`,
+        alias: name,
+        source: entry.source,
+        ...(entry.gitRef !== undefined ? { gitRef: entry.gitRef } : {}),
+        sourceConfigPath: `services.${name}.source`,
+        ...(entry.gitRef !== undefined ? { gitRefConfigPath: `services.${name}.gitRef` } : {}),
       });
-      const key = `${dir}\0${entry.variant ?? ""}`;
+      const key = `${location.canonicalSourcePath}\0${entry.gitRef ?? ""}\0${entry.variant ?? ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      result.push({ dir, ...(entry.variant !== undefined ? { variant: entry.variant } : {}) });
+      result.push({
+        dir: location.projectDir,
+        ...(location.stateDir !== location.projectDir ? { stateDir: location.stateDir } : {}),
+        ...(entry.gitRef !== undefined ? { gitRef: entry.gitRef } : {}),
+        ...(entry.variant !== undefined ? { variant: entry.variant } : {}),
+      });
     }
     return result;
   } catch {
@@ -92,6 +102,8 @@ export async function handleMeshDown(
     for (const entry of rootServiceEntriesForCleanup(meshDir)) {
       const status = await handleServiceDown("test", {
         projectDir: entry.dir,
+        ...(entry.stateDir !== undefined ? { stateDir: entry.stateDir } : {}),
+        ...(entry.gitRef !== undefined ? { gitRef: entry.gitRef } : {}),
         ...(entry.variant !== undefined ? { variant: entry.variant } : {}),
         volumes: Boolean(options.volumes),
         debug: Boolean(options.debug),
