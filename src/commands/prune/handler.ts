@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import {
   parseBuilderLifecycle,
   pruneBuilderResources,
+  type DockerPruneSpawner,
   type PruneOptions,
 } from "../../core/dockerPrune.js";
 
@@ -12,11 +13,12 @@ export interface PruneCliOptions {
   readonly lifecycle?: string;
   readonly buildCache?: boolean;
   readonly dryRun?: boolean;
+  readonly projectDir?: string;
 }
 
 export async function handlePrune(
   options: PruneCliOptions = {},
-  spawn: typeof spawnSync = spawnSync,
+  spawn: DockerPruneSpawner = spawnSync,
 ): Promise<number> {
   const parsed: PruneOptions = {
     volumes: Boolean(options.volumes),
@@ -27,6 +29,7 @@ export async function handlePrune(
       : {}),
     buildCache: Boolean(options.buildCache),
     dryRun: Boolean(options.dryRun),
+    ...(options.projectDir !== undefined ? { projectDir: options.projectDir } : {}),
   };
   return pruneBuilderResources(parsed, spawn);
 }

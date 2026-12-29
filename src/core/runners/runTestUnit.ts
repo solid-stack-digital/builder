@@ -32,20 +32,21 @@ async function runUnitWithLocalModules(compiled:CompiledComposition,yaml:string,
   return status;
 }
 async function runSingleTestUnit(options:RunOptions,variant:string|undefined,adapters:UnitRuntimeAdapters={}):Promise<number> {
-  const compiled=compileServiceComposition("test",options.projectDir,{...(variant!==undefined?{variant}:{}),validationMode:Boolean(options.dryRun)}),yaml=stringify(compiled.compose);
+  const stateDir=options.stateDir??options.projectDir;
+  const compiled=compileServiceComposition("test",options.projectDir,{...(variant!==undefined?{variant}:{}),...(options.stateDir!==undefined?{stateDir}:{}),...(options.gitRef!==undefined?{gitRef:options.gitRef}:{}),validationMode:Boolean(options.dryRun)}),yaml=stringify(compiled.compose);
   const main=compiled.mainServiceNames.get(nodeId(undefined,"main"))!;
   if(options.debug)currentOutput().log(redactYamlSecrets(yaml));
   if(options.dryRun)return 0;
   await (adapters.checkPorts??checkHostPortCollisions)(extractHostPorts(yaml));
   await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,silent:true});
-  persistHostPortAllocations(options.projectDir,compiled.allocations);
-  writeRunState(options.projectDir,{projectName:compiled.projectName,stage:"test-unit",configStage:"test",workflow:"test",composition:"service",projectDir:options.projectDir,...(variant!==undefined?{variant}:{}),runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:[],allocatedEndpointKeys:[...compiled.allocations.keys()]},variant);
+  persistHostPortAllocations(stateDir,compiled.allocations);
+  writeRunState(stateDir,{projectName:compiled.projectName,stage:"test-unit",configStage:"test",workflow:"test",composition:"service",projectDir:stateDir,...(variant!==undefined?{variant}:{}),runtimeServiceNames:compiled.runtimeServiceNames,testerServiceNames:[],allocatedEndpointKeys:[...compiled.allocations.keys()]},variant);
   const compose=adapters.compose??runCompose;
   const removeImages=options.cleanImages?("local" as const):undefined;
   const execute=compiled.runtimeServiceNames.length===1
     ?()=>compose(["up","--build","--abort-on-container-exit","--exit-code-from",main,main],yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"})
     :()=>runUnitWithLocalModules(compiled,yaml,main,options.projectDir,compose,adapters.inspectExit??inspectRunnerExit,followerFor(adapters),options.cleanImages);
-  return runWithCleanup(execute,async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"});removeHostPortAllocations(options.projectDir,[...compiled.allocations.keys()]);clearRunState(options.projectDir,variant);});
+  return runWithCleanup(execute,async()=>{await (adapters.teardown??teardownCompose)(yaml,options.projectDir,{removeVolumes:true,...(removeImages?{removeImages}:{}),pruneDanglingLifecycle:"test"});removeHostPortAllocations(stateDir,[...compiled.allocations.keys()]);clearRunState(stateDir,variant);});
 }
 export async function runTestUnit(options:RunOptions,adapters:UnitRuntimeAdapters={}):Promise<number> {
   const variants = resolveRequestedVariant(getBuildJson(options.projectDir), options.variant, "all-or-one", {

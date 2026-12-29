@@ -24,7 +24,7 @@ const buildVariant={type:"object",properties:{services:buildServices(true),dev:i
 const variants={type:"object",propertyNames:{pattern:id},additionalProperties:buildVariant,minProperties:1};
 const buildRoot={type:"object",properties:{$schema:{type:"string"},name:string,services:buildServices(),variants,dev:isolatableBuildStage,prod:buildStage,test:isolatableBuildStage,e2e:buildStage},required:["name","services"],additionalProperties:false};
 const meshExtends={type:"object",properties:{main:main(true,true),tester:tester(true,false)},patternProperties:{[servicePattern]:ordinary(true,true)},propertyNames:{pattern:id},additionalProperties:false};
-const source=(overlay=false)=>({type:"object",properties:{source:string,variant:{type:"string",pattern:id},extends:meshExtends,publish:{type:"array",items:{type:"string"}}},required:overlay?[]:["source"],additionalProperties:false});
+const source=(overlay=false)=>({type:"object",properties:{source:string,gitRef:{type:"string",pattern:"^[0-9a-f]{40}$"},variant:{type:"string",pattern:id},extends:meshExtends,publish:{type:"array",items:{type:"string"}}},required:overlay?[]:["source"],additionalProperties:false});
 const meshServices=(overlay=false)=>({type:"object",properties:{tester:tester(overlay,true)},patternProperties:{"^(?!(?:main|tester)$)[a-z][a-z0-9-]*$":source(overlay)},propertyNames:{pattern:id},required:overlay?[]:["tester"],...(overlay?{}:{minProperties:2}),additionalProperties:false});
 const meshStage={type:"object",properties:{services:meshServices(true)},additionalProperties:false};
 const meshRoot={type:"object",properties:{$schema:{type:"string"},name:string,services:meshServices(),dev:meshStage,prod:meshStage,e2e:meshStage},required:["name","services"],additionalProperties:false};

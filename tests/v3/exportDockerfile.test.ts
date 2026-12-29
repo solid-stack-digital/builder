@@ -706,6 +706,7 @@ describe("Dockerfile export", () => {
           stage: "e2e",
           service: "tester",
           variant: null,
+          gitRef: null,
         });
       } finally {
         spy2.mockRestore();

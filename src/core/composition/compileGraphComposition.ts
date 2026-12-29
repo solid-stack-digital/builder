@@ -39,6 +39,8 @@ export interface GraphCompileInput {
   readonly stage: Environment;
   readonly composition: "service"|"mesh";
   readonly projectDir: string;
+  readonly stateDir?: string;
+  readonly gitRef?: string;
   readonly name: string;
   readonly instances: Map<string,EffectiveBuildConfig>;
   readonly mesh?: EffectiveMeshConfig;
@@ -159,7 +161,7 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
   const attachTester=input.rootService===undefined?baseProfile.attachTester:false;
   const profile=input.rootService!==undefined?{...baseProfile,infraMode:"integrated" as const,attachTester:false}:baseProfile;
   const graph=makeGraph(input,attachTester),allocator=new GeneratedComposeNameAllocator(["builder"]);
-  const projectName=deriveProjectName(input.name,input.stage,input.projectDir,{...(input.variant?{variant:input.variant}:{}),...(input.rootService?{runService:input.rootService}:{})});
+  const projectName=deriveProjectName(input.name,input.stage,input.projectDir,{...(input.variant?{variant:input.variant}:{}),...(input.gitRef?{gitRef:input.gitRef}:{}),...(input.rootService?{runService:input.rootService}:{})});
   const compose:ComposeDocument={name:projectName,services:{},networks:{builder:{driver:"bridge"}}};
   const mainServiceNames=new Map<NodeId,string>(),modules=new Map<NodeId,MaterializedModule>(),runtimeServiceNames:string[]=[],deferredHealthChecks:DeferredHealthCheck[]=[];
   const mainOverrideEnv=new Map<NodeId,Record<string,string|null>>();
@@ -248,7 +250,7 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
   const testerEnvOrigins=new Map<string,Origin>();
   for(const layer of testerLayers){const entry=layer.entry as Record<string,unknown>|undefined;if(!entry)continue;if(entry.service!==undefined)serviceOrigin={...layer.origin,configPath:`${layer.origin.configPath}.service`};for(const key of Object.keys((entry.env as Record<string,unknown>)??{}))testerEnvOrigins.set(key,{...layer.origin,configPath:`${layer.origin.configPath}.env.${key}`});}
   const testerMetadata=profile.attachTester?compileTester({tester,origin:testerOrigin,serviceOrigin,envOrigins:testerEnvOrigins,graph,endpoints,stage:input.stage,composition:input.composition,projectDir:input.projectDir,allocator,validationOnly:true,skipEnvCollisionCheck:true}):undefined;
-  const allocations=allocateHostPorts(input.projectDir,input.stage,intents.map(item=>({logicalPath:item.logicalPath,requested:item.requestedPort})),Boolean(input.validationMode),{sourceFile:input.mesh?.sourceFile??input.instances.get("")!.sourceFile,composition:input.composition});
+  const allocations=allocateHostPorts(input.stateDir??input.projectDir,input.stage,intents.map(item=>({logicalPath:item.logicalPath,requested:item.requestedPort})),Boolean(input.validationMode),{sourceFile:input.mesh?.sourceFile??input.instances.get("")!.sourceFile,composition:input.composition});
   for(const item of intents){const record=endpoints.get(item.nodeId)![item.endpoint]!;record.publicPort=allocations.get(item.logicalPath)!;const owner=graph.nodes.get(item.nodeId)!.kind==="main"?mainServiceNames.get(item.nodeId)!:modules.get(item.nodeId)!.endpointOwnerMap.get(item.endpoint)!;addPort(compose.services[owner]!,record);}
   const pendingInterpolation:Record<string,Record<string,string>>={};
   const pendingMainInfo=new Map<NodeId,{serviceName:string;contextDir:string;dockerfile:string;unescapedArgs:Record<string,string>;referenceArgKeys:string[]}>();
@@ -384,5 +386,6 @@ export function compileGraphComposition(input:GraphCompileInput):CompiledComposi
   const lifecycle=stageToLifecycle(input.stage);
   for(const service of Object.values(compose.services)){markOwned(service,lifecycle);markBuildOwned(service,lifecycle);}
   for(const section of ["networks","volumes"] as const)for(const resource of Object.values(compose[section]??{}))if(resource&&typeof resource==="object"&&!Array.isArray(resource)&&!(resource as {external?:unknown}).external)markOwned(resource as Record<string,unknown>,lifecycle);
-  return {compose,projectName,graph,mainServiceNames,mainBuilds,serviceBuilds,...(testerBuild?{testerBuild}:{}),modules,endpoints,runtimeServiceNames:unique(runtimeServiceNames),testerServiceNames,...(testerServiceName?{testerServiceName}:{}),allocations,deferredHealthChecks};
+  const referencedGitSourceKeys=[...new Set([...input.instances.values()].map(build=>build.gitSourceCacheKey).filter((key):key is string=>key!==undefined))].sort();
+  return {compose,projectName,graph,mainServiceNames,mainBuilds,serviceBuilds,...(testerBuild?{testerBuild}:{}),modules,endpoints,runtimeServiceNames:unique(runtimeServiceNames),testerServiceNames,...(testerServiceName?{testerServiceName}:{}),allocations,deferredHealthChecks,...(referencedGitSourceKeys.length>0?{referencedGitSourceKeys}:{})};
 }

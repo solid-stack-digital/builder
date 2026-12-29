@@ -33,6 +33,7 @@ export async function handleExportMeshDockerfile(
       stage: result.stage,
       service: result.service,
       variant: result.variant ?? null,
+      gitRef: result.gitRef ?? null,
     }));
     return;
   }

@@ -62,7 +62,8 @@ export async function handleServiceDown(
   }
 
   // H6: Robust teardown by project name (does not fail when YAML/env files are broken)
-  const runState = readRunState(projectDir, variant);
+  const stateDir = options.stateDir ? resolveProjectDir(options.stateDir) : projectDir;
+  const runState = readRunState(stateDir, variant);
   if (runState && stage !== "test" && runState.stage !== stage) {
     throw new ScriptError(`Saved runtime is for ${runState.stage}; use builder service down ${runState.stage} -C ${projectDir}`);
   }
@@ -71,7 +72,7 @@ export async function handleServiceDown(
   }
   const candidateProjects = runState?.projectName
     ? [runState.projectName]
-    : projectNamesForServiceStage(projectDir, stage, variant);
+    : projectNamesForServiceStage(projectDir, stage, variant, options.gitRef);
   const uniqueProjects = Array.from(new Set(candidateProjects));
 
   const isTestStage = stage === "test" || stage === "test-unit" || stage === "test-e2e";
@@ -86,7 +87,7 @@ export async function handleServiceDown(
     });
   }
 
-  clearRunState(projectDir, variant);
+  clearRunState(stateDir, variant);
 
   currentOutput().log(
     pc.green(`✅ Service environment [${stage}] stopped and removed.\n`)

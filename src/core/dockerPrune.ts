@@ -6,6 +6,7 @@ import {
   BUILDER_LIFECYCLE_LABEL,
   BUILDER_OWNER_LABEL,
 } from "./composition/compileGraphComposition.js";
+import { pruneGitSourceCache } from "./mesh/pruneGitSourceCache.js";
 import { currentOutput } from "./output/index.js";
 
 export type PruneResourceKind =
@@ -15,6 +16,19 @@ export type PruneResourceKind =
   | "image"
   | "build-cache";
 
+export interface DockerPruneSpawnResult {
+  readonly status: number | null;
+  readonly stdout?: string | Buffer | null;
+  readonly stderr?: string | Buffer | null;
+  readonly error?: Error;
+}
+
+export type DockerPruneSpawner = (
+  command: string,
+  args: readonly string[],
+  options?: { readonly stdio?: "inherit" | "pipe"; readonly encoding?: BufferEncoding },
+) => DockerPruneSpawnResult;
+
 export interface PruneOptions {
   readonly volumes?: boolean;
   readonly images?: boolean;
@@ -22,6 +36,7 @@ export interface PruneOptions {
   readonly lifecycle?: BuilderLifecycle;
   readonly buildCache?: boolean;
   readonly dryRun?: boolean;
+  readonly projectDir?: string;
 }
 
 export interface PruneCommand {
@@ -122,7 +137,7 @@ export function buildPruneCommands(
 /** Execute (or dry-run) Builder-scoped Docker resource pruning. */
 export async function pruneBuilderResources(
   options: PruneOptions = {},
-  spawn: typeof spawnSync = spawnSync,
+  spawn: DockerPruneSpawner = spawnSync,
 ): Promise<number> {
   const commands = buildPruneCommands(options);
   const out = currentOutput();
@@ -154,6 +169,10 @@ export async function pruneBuilderResources(
         `exit code ${result.status}`;
       throw new ScriptError(`Failed to prune Builder ${cmd.kind}s: ${detail}`);
     }
+  }
+
+  if (options.lifecycle === undefined) {
+    pruneGitSourceCache(options.projectDir ?? process.cwd(), { dryRun: Boolean(options.dryRun) });
   }
 
   if (!options.dryRun) {
